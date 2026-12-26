@@ -2,7 +2,7 @@
 
 Aplikasi web sederhana untuk membaca file PDF dengan pengalaman seperti membuka buku nyata. PDF disimpan di server, sementara metadata buku, progres baca, preferensi tampilan, dan bookmark disimpan di MySQL (mendukung koneksi ke MySQL remote).
 
-![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?logo=node.js&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white)
 ![Express](https://img.shields.io/badge/Express-4.x-000000?logo=express&logoColor=white)
 ![MySQL](https://img.shields.io/badge/MySQL-8%2B-4479A1?logo=mysql&logoColor=white)
 ![License](https://img.shields.io/badge/License-Private-lightgrey)
@@ -17,6 +17,7 @@ Aplikasi web sederhana untuk membaca file PDF dengan pengalaman seperti membuka 
 - **Bookmark halaman** dengan label opsional.
 - **Tema kertas** (paper/sepia/dark) dan mode fokus.
 - **Penyimpanan MySQL**: mendukung database lokal maupun remote.
+- **Penyimpanan file fleksibel**: upload ke **WebDAV NAS via HTTPS** (default), folder lokal / drive yang di-mount, atau S3-compatible storage.
 
 ## 🧱 Teknologi
 
@@ -33,9 +34,10 @@ Aplikasi web sederhana untuk membaca file PDF dengan pengalaman seperti membuka 
 │   ├── index.html
 │   ├── app.js
 │   └── styles.css
-├── uploads/           # File PDF yang diunggah (dibuat otomatis / diabaikan git)
+├── uploads/           # File PDF lokal (default, diabaikan git)
 ├── db.js              # Koneksi MySQL + inisialisasi schema
 ├── env.js             # Loader file .env sederhana (tanpa dependency tambahan)
+├── storage.js         # Abstraksi storage (webdav / local / s3)
 ├── server.js          # Server Express + REST API
 ├── schema.sql         # Skema database (opsional, bisa dijalankan manual)
 ├── .env.example       # Contoh konfigurasi environment
@@ -46,7 +48,7 @@ Aplikasi web sederhana untuk membaca file PDF dengan pengalaman seperti membuka 
 
 ### 1. Prasyarat
 
-- [Node.js](https://nodejs.org/) 18+ (disarankan)
+- [Node.js](https://nodejs.org/) **22+** (disarankan, sesuai `engines` di `package.json`)
 - MySQL 8+ (lokal atau remote)
 
 ### 2. Install dependency
@@ -67,10 +69,16 @@ Copy-Item .env.example .env
 cp .env.example .env
 ```
 
-Lalu edit `.env`:
+Lalu edit `.env` (contoh default: WebDAV ke NAS Synology):
 
 ```env
 PORT=3000
+
+# Storage: webdav | local | s3
+STORAGE_DRIVER=webdav
+WEBDAV_URL=https://nas.rsudkotajambi.id:5006/web/pdf-uploads
+WEBDAV_USERNAME=isi_username_webdav
+WEBDAV_PASSWORD=isi_password_webdav
 
 DB_HOST=127.0.0.1
 DB_PORT=3306
@@ -82,9 +90,6 @@ DB_NAME=pdf_book_reader
 DB_SSL=false
 # DB_SSL_REJECT_UNAUTHORIZED=true
 # DB_SSL_CA_PATH=/path/to/ca.pem
-
-# Opsional
-# DB_CONNECTION_LIMIT=10
 ```
 
 ### 4. Siapkan database
@@ -105,13 +110,42 @@ Atau jalankan file `schema.sql` secara manual:
 mysql -u root -p < schema.sql
 ```
 
-### 5. Jalankan aplikasi
+### 5. Pindahkan PDF lama dari folder lokal ke NAS (jika sudah ada data)
+
+Karena sekarang storage aktif `webdav`, file PDF yang **sebelumnya tersimpan di `./uploads`** tidak otomatis pindah. Migrasikan dulu dengan nama file yang sama (database tidak perlu diubah):
+
+```bash
+npm run migrate:webdav
+```
+
+Skrip ini membaca daftar file dari tabel `books` + folder `./uploads`, lalu meng-upload setiap PDF ke `WEBDAV_URL` (melewati yang sudah ada). Tambahkan `-- --force` untuk menimpa yang sudah ada.
+
+> File di `./uploads` sengaja **tidak dihapus** sebagai backup. Hapus manual setelah memastikan semua buku bisa dibuka dari aplikasi.
+
+### 6. Jalankan aplikasi
 
 ```bash
 npm start
 ```
 
-Buka: [http://localhost:3000](http://localhost:3000)
+Buka: [http://localhost:3000](http://localhost:3000) (default HTTP)
+
+#### Mode HTTPS langsung di Node.js (opsional, cocok untuk port forwarding 443)
+
+Jika port 443 di router/NAS sudah di-forward ke mesin yang menjalankan app ini, Anda bisa aktifkan HTTPS langsung dari Node.js:
+
+```env
+HOST=0.0.0.0
+HTTPS_ENABLED=true
+HTTPS_PORT=443
+SSL_KEY_PATH=C:\certs\privkey.pem
+SSL_CERT_PATH=C:\certs\fullchain.pem
+# SSL_CA_PATH=C:\certs\chain.pem
+```
+
+Lalu jalankan lagi `npm start` dan akses `https://domain-anda/`.
+
+> Catatan Windows: bind port 443 bisa membutuhkan permission/firewall rule (jalankan terminal sebagai Administrator jika perlu, dan izinkan Node.js di Windows Firewall).
 
 ## 🌐 Koneksi ke MySQL Remote
 
@@ -132,6 +166,60 @@ DB_NAME=pdf_book_reader
 - Jika provider mewajibkan SSL, set `DB_SSL=true`.
 - Jika butuh CA certificate, isi `DB_SSL_CA_PATH`.
 - Untuk koneksi remote, disarankan gunakan user khusus (bukan `root`) dengan hak akses seperlunya.
+
+## 🗄️ Menyimpan File Upload ke NAS Synology (Remote Storage)
+
+Aplikasi ini mendukung 3 mode storage (`STORAGE_DRIVER`):
+
+- `webdav` = konek langsung ke **WebDAV Server NAS via HTTPS** (**Opsi 1, aktif**)
+- `local` = simpan ke folder filesystem / drive NAS yang di-mount (**Opsi 2, dinonaktifkan / dikomentari**)
+- `s3` = simpan ke object storage S3-compatible (MinIO / R2 / B2)
+
+### Opsi 1 (aktif): WebDAV Server di Synology DS418j (tanpa Docker, tanpa drive Z:)
+
+DS418j tidak mendukung Container Manager/Docker, jadi **WebDAV Server bawaan Synology** adalah pilihan paling sederhana.
+
+1. **Di DSM NAS**
+   - Buka **Package Center** → install **WebDAV Server**.
+   - Buka **Control Panel > File Services > WebDAV** → aktifkan **HTTPS** (default port `5006`).
+   - Pastikan user WebDAV punya akses **Read/Write** ke folder upload (mis. `web/pdf-uploads`).
+
+2. **Di `.env` aplikasi lokal**
+   ```env
+   STORAGE_DRIVER=webdav
+   WEBDAV_URL=https://nas.rsudkotajambi.id:5006/web/pdf-uploads
+   WEBDAV_USERNAME=isi_username_webdav
+   WEBDAV_PASSWORD=isi_password_webdav
+   # Jika sertifikat self-signed / CA privat:
+   # WEBDAV_REJECT_UNAUTHORIZED=false
+   ```
+
+3. Jika sudah ada PDF lama di folder `./uploads`, jalankan `npm run migrate:webdav` dulu (lihat langkah 5 di atas).
+4. Jalankan `npm start`. File PDF baru akan di-upload langsung ke folder NAS via HTTPS, tanpa perlu map drive `Z:`.
+
+### Opsi 2 (dinonaktifkan / dikomentari): Mode `local` lewat drive `Z:`
+
+> Di `.env.example`, konfigurasi ini **sengaja dikomentari**. Aktifkan hanya jika Anda lebih memilih memakai drive yang di-mount.
+
+1. Di Windows, map drive `Z:` ke WebDAV NAS (`https://nas.rsudkotajambi.id:5006/web/pdf-uploads`).
+2. Di `.env`, ubah/aktifkan:
+   ```env
+   STORAGE_DRIVER=local
+   # UPLOAD_DIR=Z:\web\pdf-uploads
+   ```
+   (Hapus tanda `#` pada `UPLOAD_DIR` jika ingin memakai drive `Z:`.)
+3. Jalankan Node.js dengan **user Windows yang sama** yang memetakan drive `Z:`.
+4. Pastikan drive `Z:` selalu terhubung saat aplikasi berjalan (bisa perlu di-map ulang setelah restart/login).
+
+### Opsi 3 (alternatif lanjutan): S3-compatible storage
+
+Jika suatu saat butuh object storage (MinIO di mesin lain, Cloudflare R2, Backblaze B2), set `STORAGE_DRIVER=s3` dan isi `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` (lihat `.env.example`).
+
+### Catatan penting keamanan
+
+- Jangan expose SMB (port 445/139) ke IP publik.
+- WebDAV juga sebaiknya **HTTPS + akun khusus dengan izin folder minimal + password kuat**.
+- Aplikasi ini men-*proxy* file PDF lewat endpoint `/uploads/:filename`, jadi browser tidak perlu akses langsung ke kredensial WebDAV.
 
 ## 🔌 API Ringkas
 
@@ -156,9 +244,10 @@ Detail skema ada di [`schema.sql`](./schema.sql).
 
 ## ⚠️ Catatan
 
-- Folder `uploads/` berisi file PDF yang diunggah dan **tidak disertakan ke git** (lihat `.gitignore`).
-- Jangan commit file `.env` karena berisi kredensial database.
+- Folder upload lokal (`UPLOAD_DIR`, default `uploads/`) **tidak disertakan ke git** (lihat `.gitignore`).
+- Jangan commit file `.env` karena berisi kredensial database & WebDAV.
 - Aplikasi ini belum memakai autentikasi user (cocok untuk pemakaian lokal/internal).
+- Mode default sekarang `webdav` (langsung ke NAS via HTTPS). Mode `local` lewat drive `Z:` tersedia sebagai opsi yang dikomentari di `.env.example`.
 
 ## 🧪 Troubleshooting
 

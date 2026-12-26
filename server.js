@@ -2,41 +2,58 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const https = require('https');
 const { loadEnv } = require('./env');
 
 // Muat variabel dari file .env (jika ada) sebelum membaca process.env
 loadEnv();
 
 const { pool, ensureSchema } = require('./db');
+const { createStorage, buildSafeFilename } = require('./storage');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
-const UPLOAD_DIR = path.join(__dirname, 'uploads');
-
-if (!fs.existsSync(UPLOAD_DIR)) {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-}
+const HOST = process.env.HOST || '0.0.0.0';
+const HTTPS_ENABLED = String(process.env.HTTPS_ENABLED || '').toLowerCase() === 'true';
+const HTTPS_PORT = Number(process.env.HTTPS_PORT || 443);
+const SSL_KEY_PATH = process.env.SSL_KEY_PATH ? path.resolve(process.env.SSL_KEY_PATH) : '';
+const SSL_CERT_PATH = process.env.SSL_CERT_PATH ? path.resolve(process.env.SSL_CERT_PATH) : '';
+const SSL_CA_PATH = process.env.SSL_CA_PATH ? path.resolve(process.env.SSL_CA_PATH) : '';
+const storage = createStorage();
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/pdfjs', express.static(path.join(__dirname, 'node_modules', 'pdfjs-dist', 'build')));
 app.use('/cmaps', express.static(path.join(__dirname, 'node_modules', 'pdfjs-dist', 'cmaps')));
-app.use('/uploads', express.static(UPLOAD_DIR));
 
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-  filename: (_req, file, cb) => {
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    const safeBase = path
-      .basename(file.originalname, path.extname(file.originalname))
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-      .slice(0, 60);
-    cb(null, `${uniqueSuffix}-${safeBase || 'book'}.pdf`);
+// Serve uploaded PDFs (supports local folder or S3/MinIO backend)
+app.get('/uploads/:filename', async (req, res, next) => {
+  try {
+    const filename = path.basename(req.params.filename || '');
+    if (!filename) return res.status(400).end();
+
+    const file = await storage.getFile(filename, req.headers.range);
+    if (!file) return res.status(404).end();
+
+    res.status(file.statusCode || 200);
+    res.setHeader('Accept-Ranges', file.acceptRanges || 'bytes');
+    res.setHeader('Content-Type', file.contentType || 'application/pdf');
+    if (file.contentLength != null) res.setHeader('Content-Length', String(file.contentLength));
+    if (file.contentRange) res.setHeader('Content-Range', file.contentRange);
+    // Content-Disposition bisa ditambahkan bila perlu; WebDAV/S3 sudah mengirim header own.
+    if (storage.driver !== 'webdav') {
+      res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(filename)}"`);
+    }
+
+    file.stream.on('error', next);
+    file.stream.pipe(res);
+  } catch (err) {
+    next(err);
   }
 });
 
 const upload = multer({
-  storage,
+  storage: storage.getMulterStorage(multer),
   limits: { fileSize: 150 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const isPdfMime = file.mimetype === 'application/pdf';
@@ -86,6 +103,7 @@ app.get('/api/books/:id', async (req, res, next) => {
 
 // Upload a new PDF book
 app.post('/api/books/upload', upload.single('pdf'), async (req, res, next) => {
+  let savedFilename = null;
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'File PDF tidak ditemukan.' });
@@ -96,17 +114,32 @@ app.post('/api/books/upload', upload.single('pdf'), async (req, res, next) => {
     const title = (rawTitle || fallbackTitle || 'Buku PDF').slice(0, 255);
     const totalPages = Math.max(0, Number.parseInt(req.body.total_pages, 10) || 0);
 
+    // diskStorage already provides filename; memoryStorage (S3) needs one generated.
+    if (!req.file.filename) {
+      req.file.filename = buildSafeFilename(req.file.originalname);
+    }
+
+    const saved = await storage.saveFile(req.file);
+    savedFilename = saved.filename;
+
     const [result] = await pool.query(
       `INSERT INTO books (title, filename, original_name, file_size, total_pages, last_page)
        VALUES (?, ?, ?, ?, ?, 1)`,
-      [title, req.file.filename, req.file.originalname, req.file.size, totalPages]
+      [title, saved.filename, saved.originalName, saved.size, totalPages]
     );
 
     const [[book]] = await pool.query('SELECT * FROM books WHERE id = ?', [result.insertId]);
     res.status(201).json({ book });
   } catch (err) {
-    if (req.file && fs.existsSync(req.file.path)) {
-      fs.unlinkSync(req.file.path);
+    // Cleanup on failure (local temp file or uploaded S3 object)
+    try {
+      if (savedFilename) {
+        await storage.deleteFile(savedFilename);
+      } else if (req.file && req.file.path && fs.existsSync(req.file.path)) {
+        fs.unlinkSync(req.file.path);
+      }
+    } catch (_) {
+      // ignore cleanup errors
     }
     next(err);
   }
@@ -199,9 +232,11 @@ app.delete('/api/books/:id', async (req, res, next) => {
 
     await pool.query('DELETE FROM books WHERE id = ?', [bookId]);
 
-    const filePath = path.join(UPLOAD_DIR, book.filename);
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
+    try {
+      await storage.deleteFile(book.filename);
+    } catch (err) {
+      // Jangan gagalkan penghapusan record kalau file storage sudah tidak ada / gagal dihapus.
+      console.warn('Gagal menghapus file dari storage:', err.message || err);
     }
 
     res.json({ success: true, deletedId: bookId });
@@ -280,17 +315,55 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: err.message || 'Terjadi kesalahan pada server.' });
 });
 
+function startServer() {
+  const dbHost = process.env.DB_HOST || '127.0.0.1';
+  const dbName = process.env.DB_NAME || 'pdf_book_reader';
+
+  if (HTTPS_ENABLED) {
+    if (!SSL_KEY_PATH || !SSL_CERT_PATH) {
+      throw new Error('HTTPS_ENABLED=true tetapi SSL_KEY_PATH / SSL_CERT_PATH belum diisi.');
+    }
+    if (!fs.existsSync(SSL_KEY_PATH)) {
+      throw new Error(`SSL_KEY_PATH tidak ditemukan: ${SSL_KEY_PATH}`);
+    }
+    if (!fs.existsSync(SSL_CERT_PATH)) {
+      throw new Error(`SSL_CERT_PATH tidak ditemukan: ${SSL_CERT_PATH}`);
+    }
+
+    const httpsOptions = {
+      key: fs.readFileSync(SSL_KEY_PATH),
+      cert: fs.readFileSync(SSL_CERT_PATH)
+    };
+    if (SSL_CA_PATH) {
+      if (!fs.existsSync(SSL_CA_PATH)) {
+        throw new Error(`SSL_CA_PATH tidak ditemukan: ${SSL_CA_PATH}`);
+      }
+      httpsOptions.ca = fs.readFileSync(SSL_CA_PATH);
+    }
+
+    https.createServer(httpsOptions, app).listen(HTTPS_PORT, HOST, () => {
+      console.log(`PDF Book Reader (HTTPS) berjalan di https://localhost:${HTTPS_PORT}`);
+      console.log(`Listening di ${HOST}:${HTTPS_PORT} (TCP)`);
+      console.log(`Terhubung ke MySQL: ${dbHost}/${dbName}`);
+      console.log(`Storage: ${storage.describe()}`);
+    });
+    return;
+  }
+
+  app.listen(PORT, HOST, () => {
+    console.log(`PDF Book Reader berjalan di http://localhost:${PORT}`);
+    console.log(`Listening di ${HOST}:${PORT}`);
+    console.log(`Terhubung ke MySQL: ${dbHost}/${dbName}`);
+    console.log(`Storage: ${storage.describe()}`);
+  });
+}
+
 ensureSchema()
   .then(() => {
-    app.listen(PORT, () => {
-      const dbHost = process.env.DB_HOST || '127.0.0.1';
-      const dbName = process.env.DB_NAME || 'pdf_book_reader';
-      console.log(`PDF Book Reader berjalan di http://localhost:${PORT}`);
-      console.log(`Terhubung ke MySQL: ${dbHost}/${dbName}`);
-    });
+    startServer();
   })
   .catch((err) => {
-    console.error('Gagal menginisialisasi database MySQL:', err.message || err);
-    console.error('Periksa konfigurasi .env (DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_SSL).');
+    console.error('Gagal menginisialisasi database / server:', err.message || err);
+    console.error('Periksa konfigurasi .env (DB_*, HTTPS_*, SSL_*).');
     process.exit(1);
   });
