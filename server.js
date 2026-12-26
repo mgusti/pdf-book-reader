@@ -221,6 +221,78 @@ app.patch('/api/books/:id/title', async (req, res, next) => {
   }
 });
 
+// Set or clear an optional video link for a book
+app.patch('/api/books/:id/video', async (req, res, next) => {
+  try {
+    const bookId = Number(req.params.id);
+    const [[existing]] = await pool.query('SELECT * FROM books WHERE id = ?', [bookId]);
+    if (!existing) {
+      return res.status(404).json({ error: 'Buku tidak ditemukan.' });
+    }
+
+    const raw = req.body.video_url;
+    let videoUrl = null;
+    if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
+      const value = String(raw).trim();
+      if (value.length > 1000) {
+        return res.status(400).json({ error: 'Tautan video terlalu panjang (maksimal 1000 karakter).' });
+      }
+      let parsed;
+      try {
+        parsed = new URL(value);
+      } catch {
+        return res.status(400).json({
+          error: 'Format tautan video tidak valid. Gunakan alamat http:// atau https://'
+        });
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return res.status(400).json({ error: 'Hanya tautan http:// atau https:// yang diperbolehkan.' });
+      }
+      videoUrl = parsed.toString();
+    }
+
+    // Tautan baru/berubah selalu dimulai dari status "belum dipelajari".
+    const resetStudied = videoUrl !== existing.video_url;
+    await pool.query(
+      `UPDATE books
+       SET video_url = ?,
+           video_studied_at = CASE WHEN ? THEN NULL ELSE video_studied_at END
+       WHERE id = ?`,
+      [videoUrl, resetStudied, bookId]
+    );
+
+    const [[book]] = await pool.query('SELECT * FROM books WHERE id = ?', [bookId]);
+    res.json({ book });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Mark/unmark the video link as studied
+app.patch('/api/books/:id/video/studied', async (req, res, next) => {
+  try {
+    const bookId = Number(req.params.id);
+    const [[existing]] = await pool.query('SELECT id, video_url FROM books WHERE id = ?', [bookId]);
+    if (!existing) {
+      return res.status(404).json({ error: 'Buku tidak ditemukan.' });
+    }
+    if (!existing.video_url) {
+      return res.status(400).json({ error: 'Buku ini belum memiliki tautan video.' });
+    }
+
+    const studied = req.body.studied !== false;
+    await pool.query(
+      `UPDATE books SET video_studied_at = ${studied ? 'CURRENT_TIMESTAMP' : 'NULL'} WHERE id = ?`,
+      [bookId]
+    );
+
+    const [[book]] = await pool.query('SELECT * FROM books WHERE id = ?', [bookId]);
+    res.json({ book });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Delete a book and its PDF file
 app.delete('/api/books/:id', async (req, res, next) => {
   try {

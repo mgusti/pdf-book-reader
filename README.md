@@ -11,12 +11,22 @@ Aplikasi web sederhana untuk membaca file PDF dengan pengalaman seperti membuka 
 
 - **Upload PDF** lewat drag & drop atau pilih file (hingga 150 MB).
 - **Rak buku** dengan pencarian judul dan thumbnail sampul otomatis.
+- **Filter & urutan rak buku**:
+  - Urutkan: terakhir dibaca, **judul A–Z / Z–A** (urutan abjad Indonesia, angka alami), terbaru/terlama ditambahkan, progres tertinggi/terendah, halaman terbanyak, ukuran terbesar, penanda terbanyak.
+  - Filter status: Semua, Belum dibaca, Sedang dibaca, Selesai, Ada penanda, **Video belum dipelajari**.
+  - Filter **huruf awal judul** (A–Z / `#`) dan tombol **Reset filter** bila tidak ada hasil. Pencarian, filter, dan huruf bisa digabung; preferensi urutan & filter status tersimpan di browser.
+- **Ubah judul buku** langsung dari rak (tombol ✏️ → modal), tanpa mengubah file PDF.
+- **Tautan video pembahasan (opsional, 1 per buku)**:
+  - Tambah/ubah/hapus tautan `http://` atau `https://` lewat modal di kartu buku.
+  - Status **Belum dipelajari / Sudah dipelajari**: otomatis berubah saat tautan diklik (dibuka di tab baru), bisa dikoreksi manual dengan tombol toggle.
+  - Filter **Video belum dipelajari** untuk mencari buku yang videonya belum ditonton. Mengganti tautan otomatis mereset status.
 - **Mode baca** portrait (1 halaman) / landscape (2 halaman seperti buku).
 - **Zoom fleksibel**: fit layar, fit lebar, atau zoom manual.
 - **Penanda baca otomatis**: halaman terakhir tersimpan dan dibuka kembali saat buku dipilih.
 - **Bookmark halaman** dengan label opsional.
-- **Tema kertas** (paper/sepia/dark) dan mode fokus.
-- **Penyimpanan MySQL**: mendukung database lokal maupun remote.
+- **5 tema warna dari keluarga berbeda**: Kertas Hangat (`paper`), Hijau Daun (`sage`), Biru Batu (`slate`), Ungu Lembut (`plum`), dan Mode Malam (`dark`). Pemilih tersedia di rak buku maupun toolbar pembaca; pilihan tersimpan di browser. Permukaan diredam (tidak putih menyilaukan) dengan kontras teks memenuhi WCAG AA; tema `sepia` lama digabung ke `paper`.
+- **Mode fokus** (sembunyikan header & footer saat membaca).
+- **Penyimpanan MySQL**: mendukung database lokal maupun remote, dengan **migrasi kolom otomatis** saat server dijalankan.
 - **Penyimpanan file fleksibel**: upload ke **WebDAV NAS via HTTPS** (default), folder lokal / drive yang di-mount, atau S3-compatible storage.
 
 ## 🧱 Teknologi
@@ -94,7 +104,7 @@ DB_SSL=false
 
 ### 4. Siapkan database
 
-Aplikasi akan **membuat tabel otomatis** saat dijalankan (`books` dan `bookmarks`) jika database sudah ada dan user punya izin.
+Aplikasi akan **membuat tabel otomatis** saat dijalankan (`books` dan `bookmarks`) jika database sudah ada dan user punya izin. Untuk database yang sudah ada, `ensureSchema()` di `db.js` juga **menambahkan kolom baru otomatis** (`video_url`, `video_studied_at`) tanpa perlu migrate manual.
 
 Minimal, buat databasenya dulu:
 
@@ -230,6 +240,8 @@ Jika suatu saat butuh object storage (MinIO di mesin lain, Cloudflare R2, Backbl
 | `POST` | `/api/books/upload` | Upload PDF (`multipart/form-data`, field: `pdf`) |
 | `PATCH` | `/api/books/:id/progress` | Simpan progres baca & preferensi tampilan |
 | `PATCH` | `/api/books/:id/title` | Ubah judul buku |
+| `PATCH` | `/api/books/:id/video` | Simpan/hapus tautan video opsional (`video_url`) |
+| `PATCH` | `/api/books/:id/video/studied` | Tandai tautan video sudah/belum dipelajari (`studied`) |
 | `DELETE` | `/api/books/:id` | Hapus buku + file PDF |
 | `GET` | `/api/books/:id/bookmarks` | List bookmark buku |
 | `POST` | `/api/books/:id/bookmarks` | Tambah/update bookmark halaman |
@@ -237,7 +249,7 @@ Jika suatu saat butuh object storage (MinIO di mesin lain, Cloudflare R2, Backbl
 
 ## 🗃️ Skema Data (Ringkas)
 
-- `books`: metadata file PDF, progres baca (`last_page`), mode tampilan, zoom, waktu terakhir dibaca.
+- `books`: metadata file PDF, judul, progres baca (`last_page`), mode tampilan, zoom, waktu terakhir dibaca, serta tautan video opsional (`video_url`) dan waktu penandaan sudah dipelajari (`video_studied_at`).
 - `bookmarks`: penanda halaman per buku (unik per `book_id + page_number`).
 
 Detail skema ada di [`schema.sql`](./schema.sql).
@@ -259,3 +271,5 @@ Detail skema ada di [`schema.sql`](./schema.sql).
   - Pastikan file berformat `.pdf` dan ukurannya <= 150 MB.
 - **Port bentrok**
   - Ubah `PORT` di `.env`, misalnya `PORT=3001`.
+- **`doc type is not valid json` / 404 HTML saat memakai fitur baru**
+  - Proses server masih menjalankan kode lama. Hentikan lalu jalankan ulang `npm start` agar route baru dan migrasi kolom (`ensureSchema()`) berjalan, lalu **hard refresh browser** (`Ctrl+F5`) supaya `app.js`/`styles.css` terbaru termuat.

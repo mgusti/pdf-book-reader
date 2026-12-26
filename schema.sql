@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS books (
   view_mode ENUM('portrait', 'landscape') NOT NULL DEFAULT 'landscape',
   zoom_mode ENUM('fit-screen', 'fit-width', 'custom') NOT NULL DEFAULT 'fit-screen',
   zoom_level DECIMAL(4,2) NOT NULL DEFAULT 1.00,
+  video_url VARCHAR(1000) NULL DEFAULT NULL,
+  video_studied_at TIMESTAMP NULL DEFAULT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   last_read_at TIMESTAMP NULL DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

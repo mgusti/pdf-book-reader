@@ -22,6 +22,13 @@
           <span class="search-icon">🔍</span>
           <input type="search" id="searchInput" placeholder="Cari judul buku..." autocomplete="off" />
         </div>
+        <div class="theme-pills lib-theme-pills" role="group" aria-label="Tema Warna">
+          <button type="button" class="theme-dot theme-dot-paper active" data-theme="paper" title="Kertas Hangat" aria-label="Tema Kertas Hangat"></button>
+          <button type="button" class="theme-dot theme-dot-sage" data-theme="sage" title="Hijau Daun" aria-label="Tema Hijau Daun"></button>
+          <button type="button" class="theme-dot theme-dot-slate" data-theme="slate" title="Biru Batu" aria-label="Tema Biru Batu"></button>
+          <button type="button" class="theme-dot theme-dot-plum" data-theme="plum" title="Ungu Lembut" aria-label="Tema Ungu Lembut"></button>
+          <button type="button" class="theme-dot theme-dot-dark" data-theme="dark" title="Mode Malam" aria-label="Tema Mode Malam"></button>
+        </div>
         <button id="openUploadBtn" class="btn btn-primary">
           <span>+ Upload PDF</span>
         </button>
@@ -45,9 +52,37 @@
         </div>
       </section>
 
-      <!-- Stats Bar -->
+      <!-- Stats & Filter Bar -->
       <section class="lib-stats" id="libStats">
-        <span id="bookCountLabel">0 buku di rak</span>
+        <div class="lib-stats-row">
+          <span id="bookCountLabel">0 buku di rak</span>
+          <label class="sort-control">
+            <span>Urutkan</span>
+            <select id="sortSelect" aria-label="Urutan rak buku">
+              <option value="recent">Terakhir dibaca</option>
+              <option value="title-asc">Judul A - Z</option>
+              <option value="title-desc">Judul Z - A</option>
+              <option value="created-desc">Terbaru ditambahkan</option>
+              <option value="created-asc">Terlama ditambahkan</option>
+              <option value="progress-desc">Progres tertinggi</option>
+              <option value="progress-asc">Progres terendah</option>
+              <option value="pages-desc">Halaman terbanyak</option>
+              <option value="size-desc">Ukuran terbesar</option>
+              <option value="bookmarks-desc">Penanda terbanyak</option>
+            </select>
+          </label>
+        </div>
+        <div class="lib-filter-row">
+          <div class="filter-chips" id="statusFilters" role="group" aria-label="Filter status buku">
+            <button type="button" class="filter-chip active" data-filter="all">Semua</button>
+            <button type="button" class="filter-chip" data-filter="unread">Belum dibaca</button>
+            <button type="button" class="filter-chip" data-filter="reading">Sedang dibaca</button>
+            <button type="button" class="filter-chip" data-filter="finished">Selesai</button>
+            <button type="button" class="filter-chip" data-filter="bookmarked">Ada penanda</button>
+            <button type="button" class="filter-chip" data-filter="video-pending">Video belum dipelajari</button>
+          </div>
+          <div class="letter-filter hidden" id="letterFilter" role="group" aria-label="Filter huruf awal judul"></div>
+        </div>
       </section>
 
       <!-- Bookshelf Grid -->
@@ -102,11 +137,13 @@
       </div>
 
       <div class="toolbar-right">
-        <!-- Paper Theme -->
-        <div class="theme-pills" role="group" aria-label="Tema Kertas">
-          <button class="theme-dot theme-dot-paper active" data-theme="paper" title="Kertas Hangat"></button>
-          <button class="theme-dot theme-dot-sepia" data-theme="sepia" title="Sepia"></button>
-          <button class="theme-dot theme-dot-dark" data-theme="dark" title="Mode Malam"></button>
+        <!-- Color Theme -->
+        <div class="theme-pills" role="group" aria-label="Tema Warna">
+          <button type="button" class="theme-dot theme-dot-paper active" data-theme="paper" title="Kertas Hangat" aria-label="Tema Kertas Hangat"></button>
+          <button type="button" class="theme-dot theme-dot-sage" data-theme="sage" title="Hijau Daun" aria-label="Tema Hijau Daun"></button>
+          <button type="button" class="theme-dot theme-dot-slate" data-theme="slate" title="Biru Batu" aria-label="Tema Biru Batu"></button>
+          <button type="button" class="theme-dot theme-dot-plum" data-theme="plum" title="Ungu Lembut" aria-label="Tema Ungu Lembut"></button>
+          <button type="button" class="theme-dot theme-dot-dark" data-theme="dark" title="Mode Malam" aria-label="Tema Mode Malam"></button>
         </div>
 
         <!-- Bookmark Toggle -->
@@ -220,6 +257,36 @@
         <button id="cancelDeleteBtn" class="btn btn-secondary">Batal</button>
         <button id="confirmDeleteBtn" class="btn btn-danger">Ya, Hapus</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Rename Book Modal -->
+  <div id="renameModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="renameModalTitle">
+    <div class="modal-card">
+      <h3 id="renameModalTitle">Ubah Judul Buku</h3>
+      <p>Judul baru akan ditampilkan di rak buku dan pembaca.</p>
+      <form id="renameForm">
+        <input type="text" id="renameInput" class="modal-input" maxlength="255" required autocomplete="off" aria-label="Judul buku baru" />
+        <div class="modal-actions">
+          <button type="button" id="cancelRenameBtn" class="btn btn-secondary">Batal</button>
+          <button type="submit" id="confirmRenameBtn" class="btn btn-primary">Simpan Judul</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Video Link Modal -->
+  <div id="videoModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="videoModalTitle">
+    <div class="modal-card">
+      <h3 id="videoModalTitle">Tautan Video Pembahasan</h3>
+      <p>Tautan opsional untuk pembahasan buku ini (mis. YouTube). Kosongkan lalu simpan untuk menghapusnya.</p>
+      <form id="videoForm">
+        <input type="url" id="videoUrlInput" class="modal-input" maxlength="1000" placeholder="https://..." autocomplete="off" aria-label="URL tautan video" />
+        <div class="modal-actions">
+          <button type="button" id="cancelVideoBtn" class="btn btn-secondary">Batal</button>
+          <button type="submit" id="confirmVideoBtn" class="btn btn-primary">Simpan Tautan</button>
+        </div>
+      </form>
     </div>
   </div>
 

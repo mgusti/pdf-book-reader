@@ -52,10 +52,27 @@ async function ensureSchema() {
         view_mode ENUM('portrait', 'landscape') NOT NULL DEFAULT 'landscape',
         zoom_mode ENUM('fit-screen', 'fit-width', 'custom') NOT NULL DEFAULT 'fit-screen',
         zoom_level DECIMAL(4,2) NOT NULL DEFAULT 1.00,
+        video_url VARCHAR(1000) NULL DEFAULT NULL,
+        video_studied_at TIMESTAMP NULL DEFAULT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         last_read_at TIMESTAMP NULL DEFAULT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+
+    // Migrasi kolom video untuk database yang sudah ada sebelumnya.
+    const [videoColumns] = await conn.query(`
+      SELECT COLUMN_NAME
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'books'
+        AND COLUMN_NAME IN ('video_url', 'video_studied_at')
+    `);
+    const existingVideoColumns = new Set(videoColumns.map((row) => row.COLUMN_NAME));
+    if (!existingVideoColumns.has('video_url')) {
+      await conn.query('ALTER TABLE books ADD COLUMN video_url VARCHAR(1000) NULL DEFAULT NULL');
+    }
+    if (!existingVideoColumns.has('video_studied_at')) {
+      await conn.query('ALTER TABLE books ADD COLUMN video_studied_at TIMESTAMP NULL DEFAULT NULL');
+    }
 
     await conn.query(`
       CREATE TABLE IF NOT EXISTS bookmarks (

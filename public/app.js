@@ -3,10 +3,21 @@ import * as pdfjsLib from '/pdfjs/pdf.min.mjs';
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
 
 // ================= STATE =================
+const VALID_SORT_OPTIONS = [
+  'recent', 'title-asc', 'title-desc', 'created-desc', 'created-asc',
+  'progress-desc', 'progress-asc', 'pages-desc', 'size-desc', 'bookmarks-desc'
+];
+const VALID_STATUS_FILTERS = ['all', 'unread', 'reading', 'finished', 'bookmarked', 'video-pending'];
+
 const state = {
   books: [],
   searchQuery: '',
+  sortBy: localStorage.getItem('pdf_reader_sort') || 'recent',
+  statusFilter: localStorage.getItem('pdf_reader_status_filter') || 'all',
+  letterFilter: 'all',
   pendingDeleteId: null,
+  renamingBook: null,
+  videoBook: null,
 
   // Active reader state
   currentBook: null,
@@ -41,6 +52,9 @@ const el = {
   uploadProgressBar: document.getElementById('uploadProgressBar'),
   uploadProgressText: document.getElementById('uploadProgressText'),
   bookCountLabel: document.getElementById('bookCountLabel'),
+  sortSelect: document.getElementById('sortSelect'),
+  statusFilters: document.getElementById('statusFilters'),
+  letterFilter: document.getElementById('letterFilter'),
   booksGrid: document.getElementById('booksGrid'),
   emptyState: document.getElementById('emptyState'),
 
@@ -97,6 +111,16 @@ const el = {
   deleteModalDesc: document.getElementById('deleteModalDesc'),
   cancelDeleteBtn: document.getElementById('cancelDeleteBtn'),
   confirmDeleteBtn: document.getElementById('confirmDeleteBtn'),
+  renameModal: document.getElementById('renameModal'),
+  renameForm: document.getElementById('renameForm'),
+  renameInput: document.getElementById('renameInput'),
+  cancelRenameBtn: document.getElementById('cancelRenameBtn'),
+  confirmRenameBtn: document.getElementById('confirmRenameBtn'),
+  videoModal: document.getElementById('videoModal'),
+  videoForm: document.getElementById('videoForm'),
+  videoUrlInput: document.getElementById('videoUrlInput'),
+  cancelVideoBtn: document.getElementById('cancelVideoBtn'),
+  confirmVideoBtn: document.getElementById('confirmVideoBtn'),
   toastContainer: document.getElementById('toastContainer')
 };
 
@@ -128,13 +152,18 @@ function formatRelativeDate(dateStr) {
   })}`;
 }
 
+const AVAILABLE_THEMES = ['paper', 'sage', 'slate', 'plum', 'dark'];
+
 function applyTheme(theme) {
-  state.theme = theme;
-  localStorage.setItem('pdf_reader_theme', theme);
-  document.body.classList.remove('theme-paper', 'theme-sepia', 'theme-dark');
-  document.body.classList.add(`theme-${theme}`);
+  const activeTheme = AVAILABLE_THEMES.includes(theme) ? theme : 'paper';
+  state.theme = activeTheme;
+  localStorage.setItem('pdf_reader_theme', activeTheme);
+  document.body.classList.remove(...AVAILABLE_THEMES.map((name) => `theme-${name}`));
+  document.body.classList.add(`theme-${activeTheme}`);
   document.querySelectorAll('.theme-dot').forEach((dot) => {
-    dot.classList.toggle('active', dot.dataset.theme === theme);
+    const active = dot.dataset.theme === activeTheme;
+    dot.classList.toggle('active', active);
+    dot.setAttribute('aria-pressed', String(active));
   });
 }
 
@@ -151,11 +180,131 @@ async function loadBooks() {
   }
 }
 
-function renderBookshelf() {
-  const q = state.searchQuery.trim().toLowerCase();
-  const filtered = state.books.filter((b) => b.title.toLowerCase().includes(q));
+function getBookPercent(book) {
+  const total = Number(book.total_pages) || 0;
+  const last = Number(book.last_page) || 1;
+  return total > 0 ? Math.min(100, Math.round((last / total) * 100)) : 0;
+}
 
-  el.bookCountLabel.textContent = `${state.books.length} buku di rak${q ? ` (${filtered.length} cocok)` : ''}`;
+function getTitleInitial(title) {
+  const clean = String(title || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const first = clean.charAt(0).toUpperCase();
+  return /[A-Z]/.test(first) ? first : '#';
+}
+
+function matchesStatusFilter(book) {
+  const total = Number(book.total_pages) || 0;
+  const last = Number(book.last_page) || 1;
+
+  switch (state.statusFilter) {
+    case 'unread': return !book.last_read_at;
+    case 'reading': return Boolean(book.last_read_at) && getBookPercent(book) < 100;
+    case 'finished': return total > 0 && last >= total;
+    case 'bookmarked': return Number(book.bookmark_count) > 0;
+    case 'video-pending': return Boolean(book.video_url) && !book.video_studied_at;
+    default: return true;
+  }
+}
+
+function getVisibleBooks() {
+  const q = state.searchQuery.trim().toLowerCase();
+  const filtered = state.books.filter((book) => {
+    if (q && !String(book.title || '').toLowerCase().includes(q)) return false;
+    if (!matchesStatusFilter(book)) return false;
+    if (state.letterFilter !== 'all' && getTitleInitial(book.title) !== state.letterFilter) return false;
+    return true;
+  });
+
+  const compareTitle = (a, b) =>
+    String(a.title || '').localeCompare(String(b.title || ''), 'id', {
+      sensitivity: 'base',
+      numeric: true
+    }) || Number(a.id) - Number(b.id);
+
+  const timeOf = (value) => Date.parse(value || '') || 0;
+  const comparators = {
+    'recent': (a, b) =>
+      timeOf(b.last_read_at || b.created_at) - timeOf(a.last_read_at || a.created_at) ||
+      Number(b.id) - Number(a.id),
+    'title-asc': compareTitle,
+    'title-desc': (a, b) => -compareTitle(a, b),
+    'created-desc': (a, b) =>
+      timeOf(b.created_at) - timeOf(a.created_at) || Number(b.id) - Number(a.id),
+    'created-asc': (a, b) =>
+      timeOf(a.created_at) - timeOf(b.created_at) || Number(a.id) - Number(b.id),
+    'progress-desc': (a, b) => getBookPercent(b) - getBookPercent(a) || compareTitle(a, b),
+    'progress-asc': (a, b) => getBookPercent(a) - getBookPercent(b) || compareTitle(a, b),
+    'pages-desc': (a, b) =>
+      (Number(b.total_pages) || 0) - (Number(a.total_pages) || 0) || compareTitle(a, b),
+    'size-desc': (a, b) =>
+      (Number(b.file_size) || 0) - (Number(a.file_size) || 0) || compareTitle(a, b),
+    'bookmarks-desc': (a, b) =>
+      (Number(b.bookmark_count) || 0) - (Number(a.bookmark_count) || 0) || compareTitle(a, b)
+  };
+
+  return filtered.sort(comparators[state.sortBy] || comparators.recent);
+}
+
+function getAvailableLetters() {
+  return [...new Set(state.books.map((book) => getTitleInitial(book.title)))]
+    .sort((a, b) => (a === '#' ? 1 : b === '#' ? -1 : a.localeCompare(b)));
+}
+
+function renderLetterFilter(letters) {
+  el.letterFilter.classList.toggle('hidden', letters.length <= 1);
+  el.letterFilter.innerHTML = '';
+
+  const addChip = (letter, label) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `letter-chip${state.letterFilter === letter ? ' active' : ''}`;
+    chip.dataset.letter = letter;
+    chip.setAttribute('aria-pressed', String(state.letterFilter === letter));
+    chip.title = letter === 'all' ? 'Tampilkan semua huruf' : `Judul diawali ${letter}`;
+    chip.textContent = label;
+    el.letterFilter.appendChild(chip);
+  };
+
+  addChip('all', 'Semua');
+  letters.forEach((letter) => addChip(letter, letter));
+}
+
+function updateFilterControlsUI() {
+  el.sortSelect.value = VALID_SORT_OPTIONS.includes(state.sortBy) ? state.sortBy : 'recent';
+  el.statusFilters.querySelectorAll('.filter-chip').forEach((chip) => {
+    const active = chip.dataset.filter === state.statusFilter;
+    chip.classList.toggle('active', active);
+    chip.setAttribute('aria-pressed', String(active));
+  });
+  el.letterFilter.querySelectorAll('.letter-chip').forEach((chip) => {
+    const active = chip.dataset.letter === state.letterFilter;
+    chip.classList.toggle('active', active);
+    chip.setAttribute('aria-pressed', String(active));
+  });
+}
+
+function resetLibraryFilters() {
+  state.searchQuery = '';
+  state.statusFilter = 'all';
+  state.letterFilter = 'all';
+  el.searchInput.value = '';
+  localStorage.setItem('pdf_reader_status_filter', state.statusFilter);
+  renderBookshelf();
+}
+
+function renderBookshelf() {
+  const letters = getAvailableLetters();
+  if (state.letterFilter !== 'all' && !letters.includes(state.letterFilter)) {
+    state.letterFilter = 'all';
+  }
+
+  const q = state.searchQuery.trim().toLowerCase();
+  const filtered = getVisibleBooks();
+  const hasActiveFilter = Boolean(q) || state.statusFilter !== 'all' || state.letterFilter !== 'all';
+
+  el.bookCountLabel.textContent = `${state.books.length} buku di rak${hasActiveFilter ? ` (${filtered.length} ditampilkan)` : ''}`;
+  updateFilterControlsUI();
+  renderLetterFilter(letters);
 
   if (state.books.length === 0) {
     el.booksGrid.innerHTML = '';
@@ -166,7 +315,13 @@ function renderBookshelf() {
   el.emptyState.classList.add('hidden');
 
   if (filtered.length === 0) {
-    el.booksGrid.innerHTML = `<p style="color:var(--text-secondary)">Tidak ada buku dengan kata kunci "${q}".</p>`;
+    el.booksGrid.innerHTML = `
+      <div class="no-results">
+        <p>Tidak ada buku yang cocok dengan pencarian atau filter saat ini.</p>
+        <button type="button" id="resetFiltersBtn" class="btn btn-secondary btn-sm">Reset filter</button>
+      </div>
+    `;
+    document.getElementById('resetFiltersBtn').addEventListener('click', resetLibraryFilters);
     return;
   }
 
@@ -174,8 +329,21 @@ function renderBookshelf() {
   for (const book of filtered) {
     const total = book.total_pages || 0;
     const last = book.last_page || 1;
-    const pct = total > 0 ? Math.min(100, Math.round((last / total) * 100)) : 0;
+    const pct = getBookPercent(book);
     const hasRead = Boolean(book.last_read_at);
+    const studiedVideo = Boolean(book.video_url && book.video_studied_at);
+    const videoHtml = book.video_url
+      ? `
+        <div class="book-video-row">
+          <a class="video-link" href="${escapeHtml(book.video_url)}" target="_blank" rel="noopener noreferrer" data-video-open="${book.id}" title="Buka tautan video di tab baru">
+            <span class="video-label"><span>▶</span> Video</span>
+            <span class="video-status${studiedVideo ? ' studied' : ''}">${studiedVideo ? 'Sudah dipelajari' : 'Belum dipelajari'}</span>
+          </a>
+          <button type="button" class="btn-video-toggle" data-video-toggle="${book.id}" title="${studiedVideo ? 'Tandai belum dipelajari' : 'Tandai sudah dipelajari'}">${studiedVideo ? '✓' : '○'}</button>
+          <button type="button" class="btn-video-icon" data-video-edit="${book.id}" title="Ubah tautan video">✎</button>
+        </div>
+      `
+      : `<button type="button" class="btn-video-add" data-video-edit="${book.id}">+ Tambah tautan video</button>`;
 
     const card = document.createElement('article');
     card.className = 'book-card';
@@ -200,10 +368,12 @@ function renderBookshelf() {
           </div>
           <div class="book-meta">${formatRelativeDate(book.last_read_at)}</div>
         </div>
+        ${videoHtml}
         <div class="book-card-actions">
           <button class="btn btn-primary btn-read" data-open="${book.id}">
             ${hasRead && last > 1 ? `Lanjutkan (Hal. ${last})` : 'Baca Buku'}
           </button>
+          <button class="btn-rename-icon" data-rename="${book.id}" title="Ubah judul">✏️</button>
           <button class="btn-delete-icon" data-delete="${book.id}" title="Hapus PDF">🗑️</button>
         </div>
       </div>
@@ -211,6 +381,32 @@ function renderBookshelf() {
 
     card.querySelectorAll(`[data-open="${book.id}"]`).forEach((node) => {
       node.addEventListener('click', () => openBookReader(book.id));
+    });
+
+    card.querySelector(`[data-video-edit="${book.id}"]`).addEventListener('click', (e) => {
+      e.stopPropagation();
+      openVideoModal(book);
+    });
+
+    const videoOpen = card.querySelector(`[data-video-open="${book.id}"]`);
+    if (videoOpen) {
+      videoOpen.addEventListener('click', () => {
+        if (!studiedVideo) saveVideoStudied(book, true);
+      });
+    }
+
+    const videoToggle = card.querySelector(`[data-video-toggle="${book.id}"]`);
+    if (videoToggle) {
+      videoToggle.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        saveVideoStudied(book, !studiedVideo);
+      });
+    }
+
+    card.querySelector(`[data-rename="${book.id}"]`).addEventListener('click', (e) => {
+      e.stopPropagation();
+      openRenameModal(book);
     });
 
     card.querySelector(`[data-delete="${book.id}"]`).addEventListener('click', (e) => {
@@ -336,6 +532,138 @@ async function executeDeleteBook() {
     state.coverCache.delete(id);
     showToast('Buku berhasil dihapus.');
     loadBooks();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function updateCachedBook(updatedBook) {
+  const index = state.books.findIndex((b) => b.id === updatedBook.id);
+  if (index !== -1) {
+    // Pertahankan bookmark_count dari daftar rak yang tidak ikut dikirim endpoint ini.
+    state.books[index] = { ...state.books[index], ...updatedBook };
+  }
+  if (state.currentBook && state.currentBook.id === updatedBook.id) {
+    state.currentBook = { ...state.currentBook, ...updatedBook };
+    el.readerBookTitle.textContent = updatedBook.title;
+  }
+}
+
+function openRenameModal(book) {
+  state.renamingBook = book;
+  el.renameInput.value = book.title;
+  el.renameModal.classList.remove('hidden');
+  el.renameInput.focus();
+  el.renameInput.select();
+}
+
+function closeRenameModal() {
+  state.renamingBook = null;
+  el.renameModal.classList.add('hidden');
+}
+
+async function executeRename(e) {
+  e.preventDefault();
+  const book = state.renamingBook;
+  if (!book) return;
+
+  const title = el.renameInput.value.trim();
+  if (!title) {
+    showToast('Judul buku tidak boleh kosong.', true);
+    el.renameInput.focus();
+    return;
+  }
+  if (title === book.title) {
+    closeRenameModal();
+    return;
+  }
+
+  el.confirmRenameBtn.disabled = true;
+  try {
+    const res = await fetch(`/api/books/${book.id}/title`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal mengubah judul buku.');
+
+    updateCachedBook(data.book);
+    closeRenameModal();
+    showToast('Judul buku berhasil diubah.');
+    renderBookshelf();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    el.confirmRenameBtn.disabled = false;
+  }
+}
+
+function openVideoModal(book) {
+  state.videoBook = book;
+  el.videoUrlInput.value = book.video_url || '';
+  el.videoModal.classList.remove('hidden');
+  el.videoUrlInput.focus();
+}
+
+function closeVideoModal() {
+  state.videoBook = null;
+  el.videoModal.classList.add('hidden');
+}
+
+async function executeVideoSave(e) {
+  e.preventDefault();
+  const book = state.videoBook;
+  if (!book) return;
+
+  const nextUrl = el.videoUrlInput.value.trim() || null;
+  if (nextUrl === (book.video_url || null)) {
+    closeVideoModal();
+    return;
+  }
+  if (nextUrl) {
+    try {
+      const parsed = new URL(nextUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error();
+    } catch {
+      showToast('Gunakan tautan http:// atau https:// yang valid.', true);
+      el.videoUrlInput.focus();
+      return;
+    }
+  }
+
+  el.confirmVideoBtn.disabled = true;
+  try {
+    const res = await fetch(`/api/books/${book.id}/video`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ video_url: nextUrl })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal menyimpan tautan video.');
+
+    updateCachedBook(data.book);
+    closeVideoModal();
+    showToast(nextUrl ? 'Tautan video berhasil disimpan.' : 'Tautan video berhasil dihapus.');
+    renderBookshelf();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    el.confirmVideoBtn.disabled = false;
+  }
+}
+
+async function saveVideoStudied(book, studied) {
+  try {
+    const res = await fetch(`/api/books/${book.id}/video/studied`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ studied })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal memperbarui status video.');
+    updateCachedBook(data.book);
+    renderBookshelf();
   } catch (err) {
     showToast(err.message, true);
   }
@@ -799,9 +1127,33 @@ async function deleteBookmark(bookmarkId) {
 // ================= EVENT LISTENERS =================
 function bindEvents() {
   applyTheme(state.theme);
+  if (!VALID_SORT_OPTIONS.includes(state.sortBy)) state.sortBy = 'recent';
+  if (!VALID_STATUS_FILTERS.includes(state.statusFilter)) state.statusFilter = 'all';
 
   el.searchInput.addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
+    renderBookshelf();
+  });
+
+  el.sortSelect.addEventListener('change', (e) => {
+    state.sortBy = e.target.value;
+    localStorage.setItem('pdf_reader_sort', state.sortBy);
+    renderBookshelf();
+  });
+
+  el.statusFilters.addEventListener('click', (e) => {
+    const chip = e.target.closest('.filter-chip');
+    if (!chip) return;
+    state.statusFilter = chip.dataset.filter;
+    localStorage.setItem('pdf_reader_status_filter', state.statusFilter);
+    renderBookshelf();
+  });
+
+  el.letterFilter.addEventListener('click', (e) => {
+    const chip = e.target.closest('.letter-chip');
+    if (!chip) return;
+    const letter = chip.dataset.letter;
+    state.letterFilter = letter !== 'all' && state.letterFilter === letter ? 'all' : letter;
     renderBookshelf();
   });
 
@@ -828,6 +1180,18 @@ function bindEvents() {
     el.deleteModal.classList.add('hidden');
   });
   el.confirmDeleteBtn.addEventListener('click', executeDeleteBook);
+
+  el.renameForm.addEventListener('submit', executeRename);
+  el.cancelRenameBtn.addEventListener('click', closeRenameModal);
+  el.renameModal.addEventListener('click', (e) => {
+    if (e.target === el.renameModal) closeRenameModal();
+  });
+
+  el.videoForm.addEventListener('submit', executeVideoSave);
+  el.cancelVideoBtn.addEventListener('click', closeVideoModal);
+  el.videoModal.addEventListener('click', (e) => {
+    if (e.target === el.videoModal) closeVideoModal();
+  });
 
   // Reader navigation
   el.backToLibBtn.addEventListener('click', closeReader);
@@ -877,6 +1241,14 @@ function bindEvents() {
 
   // Keyboard shortcuts
   window.addEventListener('keydown', (e) => {
+    if (!el.renameModal.classList.contains('hidden')) {
+      if (e.key === 'Escape') closeRenameModal();
+      return;
+    }
+    if (!el.videoModal.classList.contains('hidden')) {
+      if (e.key === 'Escape') closeVideoModal();
+      return;
+    }
     if (el.readerView.classList.contains('hidden')) return;
     if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
 
