@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pustaka PDF — Pembaca Buku Digital</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="theme-paper">
+  <!-- LIBRARY VIEW -->
+  <div id="libraryView" class="library-view">
+    <header class="lib-header">
+      <div class="lib-brand">
+        <div class="brand-icon" aria-hidden="true">📖</div>
+        <div>
+          <h1>Pustaka PDF</h1>
+          <p class="subtitle">Baca PDF serasa membuka buku nyata — penanda baca tersimpan otomatis</p>
+        </div>
+      </div>
+      <div class="lib-actions">
+        <div class="search-box">
+          <span class="search-icon">🔍</span>
+          <input type="search" id="searchInput" placeholder="Cari judul buku..." autocomplete="off" />
+        </div>
+        <button id="openUploadBtn" class="btn btn-primary">
+          <span>+ Upload PDF</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="lib-main">
+      <!-- Dropzone Banner -->
+      <section id="dropZone" class="drop-zone" tabindex="0">
+        <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden />
+        <div class="drop-zone-content">
+          <div class="drop-icon">📄</div>
+          <div>
+            <strong>Seret &amp; lepas file PDF ke sini</strong> atau <span class="link-like">pilih dari komputer</span>
+            <p class="drop-hint">Mendukung file PDF hingga 150 MB • Tanpa login • Tersimpan di MySQL</p>
+          </div>
+        </div>
+        <div id="uploadProgressWrap" class="upload-progress hidden">
+          <div class="upload-progress-bar" id="uploadProgressBar"></div>
+          <span id="uploadProgressText">Mengunggah...</span>
+        </div>
+      </section>
+
+      <!-- Stats Bar -->
+      <section class="lib-stats" id="libStats">
+        <span id="bookCountLabel">0 buku di rak</span>
+      </section>
+
+      <!-- Bookshelf Grid -->
+      <section id="booksGrid" class="books-grid" aria-live="polite"></section>
+
+      <!-- Empty State -->
+      <div id="emptyState" class="empty-state hidden">
+        <div class="empty-illustration">📚</div>
+        <h2>Rak buku masih kosong</h2>
+        <p>Upload file PDF pertama Anda untuk mulai membaca dengan pengalaman buku nyata.</p>
+        <button id="emptyUploadBtn" class="btn btn-primary">+ Upload PDF Sekarang</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- READER VIEW -->
+  <div id="readerView" class="reader-view hidden">
+    <!-- Top Toolbar -->
+    <header class="reader-toolbar">
+      <div class="toolbar-left">
+        <button id="backToLibBtn" class="btn-icon-text" title="Kembali ke Rak Buku (Esc)">
+          <span>←</span>
+          <span class="hide-sm">Rak Buku</span>
+        </button>
+        <div class="reader-title-wrap">
+          <h2 id="readerBookTitle" class="reader-title">Judul Buku</h2>
+          <span id="saveStatusBadge" class="save-badge">✓ Tersimpan</span>
+        </div>
+      </div>
+
+      <div class="toolbar-center">
+        <!-- Orientation / Mode -->
+        <div class="segmented-control" role="group" aria-label="Mode Tampilan">
+          <button id="modePortraitBtn" class="seg-btn" title="Mode Portrait (1 Halaman)">
+            <span>▯</span> <span class="hide-md">Portrait</span>
+          </button>
+          <button id="modeLandscapeBtn" class="seg-btn active" title="Mode Landscape (2 Halaman Buku)">
+            <span>📖</span> <span class="hide-md">Landscape</span>
+          </button>
+        </div>
+
+        <div class="toolbar-divider"></div>
+
+        <!-- Zoom & Fit Controls -->
+        <div class="zoom-controls">
+          <button id="fitScreenBtn" class="btn-tool active" title="Fit Sesuai Layar">Fit Layar</button>
+          <button id="fitWidthBtn" class="btn-tool" title="Fit Lebar Layar">Fit Lebar</button>
+          <button id="zoomOutBtn" class="btn-tool-icon" title="Perkecil (-)">−</button>
+          <span id="zoomLabel" class="zoom-label">100%</span>
+          <button id="zoomInBtn" class="btn-tool-icon" title="Perbesar (+)">+</button>
+        </div>
+      </div>
+
+      <div class="toolbar-right">
+        <!-- Paper Theme -->
+        <div class="theme-pills" role="group" aria-label="Tema Kertas">
+          <button class="theme-dot theme-dot-paper active" data-theme="paper" title="Kertas Hangat"></button>
+          <button class="theme-dot theme-dot-sepia" data-theme="sepia" title="Sepia"></button>
+          <button class="theme-dot theme-dot-dark" data-theme="dark" title="Mode Malam"></button>
+        </div>
+
+        <!-- Bookmark Toggle -->
+        <button id="toggleBookmarkBtn" class="btn-tool" title="Tandai Halaman Ini (B)">
+          <span>🔖</span> <span class="hide-md">Tandai</span>
+        </button>
+        <button id="openBookmarksBtn" class="btn-tool" title="Daftar Penanda Baca">
+          <span>📑</span> <span class="hide-lg">Penanda</span>
+          <span id="bookmarkCountBadge" class="mini-badge">0</span>
+        </button>
+        <button id="focusModeBtn" class="btn-tool" title="Mode Fokus — Sembunyikan Header &amp; Footer (Z)">
+          <span>🎯</span> <span class="hide-lg">Fokus</span>
+        </button>
+        <button id="fullscreenBtn" class="btn-tool-icon" title="Layar Penuh (F)">⛶</button>
+      </div>
+    </header>
+
+    <!-- Main Book Stage -->
+    <div id="readerStage" class="reader-stage">
+      <!-- Floating Prev/Next Navigation -->
+      <button id="prevPageBtn" class="nav-arrow nav-prev" title="Halaman Sebelumnya (←)">‹</button>
+
+      <div id="bookWrapper" class="book-wrapper">
+        <div id="bookFrame" class="book-frame mode-landscape">
+          <!-- Stacked paper edge effects -->
+          <div id="pageStackLeft" class="page-stack page-stack-left"></div>
+          <div id="pageStackRight" class="page-stack page-stack-right"></div>
+
+          <!-- Silk Bookmark Ribbon -->
+          <div id="readingRibbon" class="reading-ribbon hidden" title="Halaman Ditandai"></div>
+
+          <!-- Spread / Single Pages -->
+          <div id="bookPages" class="book-pages">
+            <div id="leftPageSlot" class="page-slot page-left">
+              <canvas id="leftCanvas"></canvas>
+              <div class="page-gutter-shadow left-gutter"></div>
+              <div class="page-number-footer" id="leftPageNum"></div>
+            </div>
+
+            <div id="spineCrease" class="spine-crease"></div>
+
+            <div id="rightPageSlot" class="page-slot page-right">
+              <canvas id="rightCanvas"></canvas>
+              <div class="page-gutter-shadow right-gutter"></div>
+              <div class="page-number-footer" id="rightPageNum"></div>
+            </div>
+          </div>
+
+          <!-- 3D Flip Animation Layer -->
+          <div id="flipOverlay" class="flip-overlay hidden">
+            <div id="flipCard" class="flip-card">
+              <div class="flip-face flip-front">
+                <canvas id="flipFrontCanvas"></canvas>
+              </div>
+              <div class="flip-face flip-back">
+                <canvas id="flipBackCanvas"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <button id="nextPageBtn" class="nav-arrow nav-next" title="Halaman Berikutnya (→)">›</button>
+
+      <!-- Loading Overlay -->
+      <div id="readerLoading" class="reader-loading hidden">
+        <div class="spinner"></div>
+        <p>Membuka halaman buku...</p>
+      </div>
+    </div>
+
+    <!-- Bottom Progress & Scrubber Bar -->
+    <footer class="reader-footer">
+      <div class="footer-page-jump">
+        <span>Hal.</span>
+        <input type="number" id="pageJumpInput" min="1" value="1" aria-label="Nomor halaman" />
+        <span id="totalPagesLabel">/ 1</span>
+      </div>
+
+      <div class="footer-scrubber">
+        <input type="range" id="pageSlider" min="1" max="1" value="1" aria-label="Slider halaman" />
+        <div class="progress-meta">
+          <span id="progressPercentLabel">0% dibaca</span>
+          <span id="lastSavedPageLabel">Penanda baca: Hal. 1</span>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Bookmarks Drawer -->
+    <aside id="bookmarksDrawer" class="bookmarks-drawer hidden" aria-label="Daftar Penanda">
+      <div class="drawer-header">
+        <h3>🔖 Penanda Halaman</h3>
+        <button id="closeBookmarksBtn" class="btn-tool-icon" title="Tutup">✕</button>
+      </div>
+      <div class="drawer-body">
+        <div class="add-bookmark-box">
+          <input type="text" id="bookmarkLabelInput" placeholder="Catatan penanda (opsional)..." maxlength="120" />
+          <button id="saveBookmarkBtn" class="btn btn-primary btn-sm">Simpan Hal. <span id="bookmarkCurrentPageNum">1</span></button>
+        </div>
+        <ul id="bookmarksList" class="bookmarks-list"></ul>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div id="deleteModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3>Hapus Buku PDF?</h3>
+      <p id="deleteModalDesc">Buku ini dan seluruh penanda bacanya akan dihapus permanen.</p>
+      <div class="modal-actions">
+        <button id="cancelDeleteBtn" class="btn btn-secondary">Batal</button>
+        <button id="confirmDeleteBtn" class="btn btn-danger">Ya, Hapus</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

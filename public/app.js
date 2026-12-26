@@ -1,0 +1,974 @@
+import * as pdfjsLib from '/pdfjs/pdf.min.mjs';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
+
+// ================= STATE =================
+const state = {
+  books: [],
+  searchQuery: '',
+  pendingDeleteId: null,
+
+  // Active reader state
+  currentBook: null,
+  pdfDoc: null,
+  currentPage: 1,
+  totalPages: 1,
+  viewMode: 'landscape', // 'portrait' | 'landscape'
+  zoomMode: 'fit-screen', // 'fit-screen' | 'fit-width' | 'custom'
+  zoomLevel: 1.0,
+  bookmarks: [],
+  theme: localStorage.getItem('pdf_reader_theme') || 'paper',
+
+  isRendering: false,
+  isFlipping: false,
+  isFocusMode: false,
+  saveTimer: null,
+  coverCache: new Map(), // bookId -> dataURL
+  renderTaskLeft: null,
+  renderTaskRight: null
+};
+
+// ================= DOM ELEMENTS =================
+const el = {
+  libraryView: document.getElementById('libraryView'),
+  readerView: document.getElementById('readerView'),
+  searchInput: document.getElementById('searchInput'),
+  openUploadBtn: document.getElementById('openUploadBtn'),
+  emptyUploadBtn: document.getElementById('emptyUploadBtn'),
+  dropZone: document.getElementById('dropZone'),
+  fileInput: document.getElementById('fileInput'),
+  uploadProgressWrap: document.getElementById('uploadProgressWrap'),
+  uploadProgressBar: document.getElementById('uploadProgressBar'),
+  uploadProgressText: document.getElementById('uploadProgressText'),
+  bookCountLabel: document.getElementById('bookCountLabel'),
+  booksGrid: document.getElementById('booksGrid'),
+  emptyState: document.getElementById('emptyState'),
+
+  // Reader
+  backToLibBtn: document.getElementById('backToLibBtn'),
+  readerBookTitle: document.getElementById('readerBookTitle'),
+  saveStatusBadge: document.getElementById('saveStatusBadge'),
+  modePortraitBtn: document.getElementById('modePortraitBtn'),
+  modeLandscapeBtn: document.getElementById('modeLandscapeBtn'),
+  fitScreenBtn: document.getElementById('fitScreenBtn'),
+  fitWidthBtn: document.getElementById('fitWidthBtn'),
+  zoomOutBtn: document.getElementById('zoomOutBtn'),
+  zoomInBtn: document.getElementById('zoomInBtn'),
+  zoomLabel: document.getElementById('zoomLabel'),
+  toggleBookmarkBtn: document.getElementById('toggleBookmarkBtn'),
+  openBookmarksBtn: document.getElementById('openBookmarksBtn'),
+  bookmarkCountBadge: document.getElementById('bookmarkCountBadge'),
+  focusModeBtn: document.getElementById('focusModeBtn'),
+  fullscreenBtn: document.getElementById('fullscreenBtn'),
+
+  readerStage: document.getElementById('readerStage'),
+  bookFrame: document.getElementById('bookFrame'),
+  leftPageSlot: document.getElementById('leftPageSlot'),
+  rightPageSlot: document.getElementById('rightPageSlot'),
+  leftCanvas: document.getElementById('leftCanvas'),
+  rightCanvas: document.getElementById('rightCanvas'),
+  leftPageNum: document.getElementById('leftPageNum'),
+  rightPageNum: document.getElementById('rightPageNum'),
+  pageStackLeft: document.getElementById('pageStackLeft'),
+  pageStackRight: document.getElementById('pageStackRight'),
+  readingRibbon: document.getElementById('readingRibbon'),
+  flipOverlay: document.getElementById('flipOverlay'),
+  flipCard: document.getElementById('flipCard'),
+  flipFrontCanvas: document.getElementById('flipFrontCanvas'),
+  flipBackCanvas: document.getElementById('flipBackCanvas'),
+  prevPageBtn: document.getElementById('prevPageBtn'),
+  nextPageBtn: document.getElementById('nextPageBtn'),
+  readerLoading: document.getElementById('readerLoading'),
+
+  pageJumpInput: document.getElementById('pageJumpInput'),
+  totalPagesLabel: document.getElementById('totalPagesLabel'),
+  pageSlider: document.getElementById('pageSlider'),
+  progressPercentLabel: document.getElementById('progressPercentLabel'),
+  lastSavedPageLabel: document.getElementById('lastSavedPageLabel'),
+
+  bookmarksDrawer: document.getElementById('bookmarksDrawer'),
+  closeBookmarksBtn: document.getElementById('closeBookmarksBtn'),
+  bookmarkLabelInput: document.getElementById('bookmarkLabelInput'),
+  saveBookmarkBtn: document.getElementById('saveBookmarkBtn'),
+  bookmarkCurrentPageNum: document.getElementById('bookmarkCurrentPageNum'),
+  bookmarksList: document.getElementById('bookmarksList'),
+
+  deleteModal: document.getElementById('deleteModal'),
+  deleteModalDesc: document.getElementById('deleteModalDesc'),
+  cancelDeleteBtn: document.getElementById('cancelDeleteBtn'),
+  confirmDeleteBtn: document.getElementById('confirmDeleteBtn'),
+  toastContainer: document.getElementById('toastContainer')
+};
+
+// ================= UTILITIES =================
+function showToast(message, isError = false) {
+  const toast = document.createElement('div');
+  toast.className = `toast${isError ? ' error' : ''}`;
+  toast.textContent = message;
+  el.toastContainer.appendChild(toast);
+  setTimeout(() => toast.remove(), 3200);
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(1024));
+  return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+function formatRelativeDate(dateStr) {
+  if (!dateStr) return 'Belum dibaca';
+  const d = new Date(dateStr);
+  return `Terakhir dibaca ${d.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  })}`;
+}
+
+function applyTheme(theme) {
+  state.theme = theme;
+  localStorage.setItem('pdf_reader_theme', theme);
+  document.body.classList.remove('theme-paper', 'theme-sepia', 'theme-dark');
+  document.body.classList.add(`theme-${theme}`);
+  document.querySelectorAll('.theme-dot').forEach((dot) => {
+    dot.classList.toggle('active', dot.dataset.theme === theme);
+  });
+}
+
+// ================= LIBRARY / BOOKSHELF =================
+async function loadBooks() {
+  try {
+    const res = await fetch('/api/books');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal memuat daftar buku.');
+    state.books = data.books || [];
+    renderBookshelf();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function renderBookshelf() {
+  const q = state.searchQuery.trim().toLowerCase();
+  const filtered = state.books.filter((b) => b.title.toLowerCase().includes(q));
+
+  el.bookCountLabel.textContent = `${state.books.length} buku di rak${q ? ` (${filtered.length} cocok)` : ''}`;
+
+  if (state.books.length === 0) {
+    el.booksGrid.innerHTML = '';
+    el.emptyState.classList.remove('hidden');
+    return;
+  }
+
+  el.emptyState.classList.add('hidden');
+
+  if (filtered.length === 0) {
+    el.booksGrid.innerHTML = `<p style="color:var(--text-secondary)">Tidak ada buku dengan kata kunci "${q}".</p>`;
+    return;
+  }
+
+  el.booksGrid.innerHTML = '';
+  for (const book of filtered) {
+    const total = book.total_pages || 0;
+    const last = book.last_page || 1;
+    const pct = total > 0 ? Math.min(100, Math.round((last / total) * 100)) : 0;
+    const hasRead = Boolean(book.last_read_at);
+
+    const card = document.createElement('article');
+    card.className = 'book-card';
+
+    card.innerHTML = `
+      <div class="book-cover-wrap" data-open="${book.id}">
+        <div class="book-cover-3d" id="cover-slot-${book.id}">
+          <span class="cover-placeholder">📖</span>
+        </div>
+        ${book.bookmark_count > 0 ? `<span class="cover-bookmark-badge">🔖 ${book.bookmark_count}</span>` : ''}
+      </div>
+      <div class="book-info">
+        <div class="book-title" title="${escapeHtml(book.title)}" data-open="${book.id}">${escapeHtml(book.title)}</div>
+        <div class="book-meta">${formatBytes(book.file_size)} • ${total > 0 ? `${total} halaman` : 'PDF'}</div>
+        <div class="book-progress-box">
+          <div class="progress-track">
+            <div class="progress-fill" style="width: ${pct}%"></div>
+          </div>
+          <div class="progress-text">
+            <span>${total > 0 ? `Hal. ${last} / ${total}` : `Hal. ${last}`}</span>
+            <span>${pct}%</span>
+          </div>
+          <div class="book-meta">${formatRelativeDate(book.last_read_at)}</div>
+        </div>
+        <div class="book-card-actions">
+          <button class="btn btn-primary btn-read" data-open="${book.id}">
+            ${hasRead && last > 1 ? `Lanjutkan (Hal. ${last})` : 'Baca Buku'}
+          </button>
+          <button class="btn-delete-icon" data-delete="${book.id}" title="Hapus PDF">🗑️</button>
+        </div>
+      </div>
+    `;
+
+    card.querySelectorAll(`[data-open="${book.id}"]`).forEach((node) => {
+      node.addEventListener('click', () => openBookReader(book.id));
+    });
+
+    card.querySelector(`[data-delete="${book.id}"]`).addEventListener('click', (e) => {
+      e.stopPropagation();
+      confirmDeleteBook(book);
+    });
+
+    el.booksGrid.appendChild(card);
+    renderBookCover(book);
+  }
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function renderBookCover(book) {
+  const slot = document.getElementById(`cover-slot-${book.id}`);
+  if (!slot) return;
+
+  if (state.coverCache.has(book.id)) {
+    slot.innerHTML = `<img src="${state.coverCache.get(book.id)}" alt="Sampul ${escapeHtml(book.title)}" style="width:100%;height:100%;object-fit:cover;" />`;
+    return;
+  }
+
+  try {
+    const loadingTask = pdfjsLib.getDocument({
+      url: `/uploads/${encodeURIComponent(book.filename)}`,
+      cMapUrl: '/cmaps/',
+      cMapPacked: true
+    });
+    const doc = await loadingTask.promise;
+    const page = await doc.getPage(1);
+    const viewport = page.getViewport({ scale: 0.45 });
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    const ctx = canvas.getContext('2d');
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+    state.coverCache.set(book.id, dataUrl);
+    doc.destroy();
+
+    const freshSlot = document.getElementById(`cover-slot-${book.id}`);
+    if (freshSlot) {
+      freshSlot.innerHTML = `<img src="${dataUrl}" alt="Sampul ${escapeHtml(book.title)}" style="width:100%;height:100%;object-fit:cover;" />`;
+    }
+  } catch {
+    // Keep placeholder icon if cover fails
+  }
+}
+
+// ================= UPLOAD & DELETE =================
+function uploadPdfFile(file) {
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+    showToast('Hanya file PDF yang diperbolehkan.', true);
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append('pdf', file);
+
+  el.uploadProgressWrap.classList.remove('hidden');
+  el.uploadProgressBar.style.width = '0%';
+  el.uploadProgressText.textContent = `Mengunggah ${file.name}...`;
+
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/books/upload');
+
+  xhr.upload.onprogress = (e) => {
+    if (e.lengthComputable) {
+      const pct = Math.round((e.loaded / e.total) * 100);
+      el.uploadProgressBar.style.width = `${pct}%`;
+      el.uploadProgressText.textContent = `Mengunggah ${pct}%`;
+    }
+  };
+
+  xhr.onload = () => {
+    el.uploadProgressWrap.classList.add('hidden');
+    el.fileInput.value = '';
+    try {
+      const data = JSON.parse(xhr.responseText);
+      if (xhr.status >= 200 && xhr.status < 300) {
+        showToast(`"${data.book.title}" berhasil ditambahkan!`);
+        loadBooks();
+      } else {
+        showToast(data.error || 'Gagal mengunggah PDF.', true);
+      }
+    } catch {
+      showToast('Respon server tidak valid.', true);
+    }
+  };
+
+  xhr.onerror = () => {
+    el.uploadProgressWrap.classList.add('hidden');
+    showToast('Koneksi gagal saat mengunggah.', true);
+  };
+
+  xhr.send(formData);
+}
+
+function confirmDeleteBook(book) {
+  state.pendingDeleteId = book.id;
+  el.deleteModalDesc.textContent = `Buku "${book.title}" dan seluruh penanda bacanya akan dihapus permanen.`;
+  el.deleteModal.classList.remove('hidden');
+}
+
+async function executeDeleteBook() {
+  if (!state.pendingDeleteId) return;
+  const id = state.pendingDeleteId;
+  state.pendingDeleteId = null;
+  el.deleteModal.classList.add('hidden');
+
+  try {
+    const res = await fetch(`/api/books/${id}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal menghapus buku.');
+    state.coverCache.delete(id);
+    showToast('Buku berhasil dihapus.');
+    loadBooks();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+// ================= BOOK READER =================
+async function openBookReader(bookId) {
+  el.libraryView.classList.add('hidden');
+  el.readerView.classList.remove('hidden');
+  el.readerLoading.classList.remove('hidden');
+  el.bookmarksDrawer.classList.add('hidden');
+
+  try {
+    const res = await fetch(`/api/books/${bookId}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal membuka buku.');
+
+    state.currentBook = data.book;
+    state.bookmarks = data.bookmarks || [];
+    state.viewMode = data.book.view_mode || 'landscape';
+    state.zoomMode = data.book.zoom_mode || 'fit-screen';
+    state.zoomLevel = Number(data.book.zoom_level) || 1.0;
+    state.currentPage = Math.max(1, Number(data.book.last_page) || 1);
+
+    el.readerBookTitle.textContent = data.book.title;
+    updateModeButtons();
+    updateZoomButtons();
+    renderBookmarksList();
+
+    if (state.pdfDoc) {
+      await state.pdfDoc.destroy();
+      state.pdfDoc = null;
+    }
+
+    const loadingTask = pdfjsLib.getDocument({
+      url: `/uploads/${encodeURIComponent(data.book.filename)}`,
+      cMapUrl: '/cmaps/',
+      cMapPacked: true
+    });
+
+    state.pdfDoc = await loadingTask.promise;
+    state.totalPages = state.pdfDoc.numPages;
+
+    if (state.currentPage > state.totalPages) {
+      state.currentPage = state.totalPages;
+    }
+
+    el.pageSlider.max = state.totalPages;
+    el.pageJumpInput.max = state.totalPages;
+    el.totalPagesLabel.textContent = `/ ${state.totalPages}`;
+
+    await renderCurrentSpread();
+    scheduleSaveProgress(true);
+  } catch (err) {
+    showToast(err.message, true);
+    closeReader();
+  } finally {
+    el.readerLoading.classList.add('hidden');
+  }
+}
+
+async function closeReader() {
+  if (state.isFocusMode) {
+    setFocusMode(false, false);
+  }
+  if (state.currentBook) {
+    await saveProgressNow();
+  }
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+  if (state.pdfDoc) {
+    await state.pdfDoc.destroy();
+    state.pdfDoc = null;
+  }
+  state.currentBook = null;
+  el.readerView.classList.add('hidden');
+  el.libraryView.classList.remove('hidden');
+  loadBooks();
+}
+
+function getSpreadPages() {
+  if (state.viewMode === 'portrait') {
+    return { leftPage: null, rightPage: state.currentPage };
+  }
+  // Landscape 2-page book spread: (1,2), (3,4), (5,6)...
+  const leftPage = state.currentPage % 2 === 1 ? state.currentPage : state.currentPage - 1;
+  const rightPage = leftPage + 1 <= state.totalPages ? leftPage + 1 : null;
+  return { leftPage, rightPage };
+}
+
+async function computeScale(samplePage) {
+  const baseViewport = samplePage.getViewport({ scale: 1.0 });
+  const stageWidth = Math.max(300, el.readerStage.clientWidth - 120);
+  const stageHeight = Math.max(300, el.readerStage.clientHeight - 48);
+  const pageCountInSpread = state.viewMode === 'landscape' ? 2 : 1;
+
+  if (state.zoomMode === 'fit-screen') {
+    const scaleX = stageWidth / (baseViewport.width * pageCountInSpread);
+    const scaleY = stageHeight / baseViewport.height;
+    return Math.max(0.25, Math.min(scaleX, scaleY));
+  }
+
+  if (state.zoomMode === 'fit-width') {
+    const scaleX = stageWidth / (baseViewport.width * pageCountInSpread);
+    return Math.max(0.25, scaleX);
+  }
+
+  return state.zoomLevel;
+}
+
+async function renderPageToCanvas(pageNumber, canvas, scale) {
+  if (!pageNumber || !state.pdfDoc) {
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    return;
+  }
+
+  const page = await state.pdfDoc.getPage(pageNumber);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssViewport = page.getViewport({ scale });
+  const renderViewport = page.getViewport({ scale: scale * dpr });
+
+  canvas.width = Math.floor(renderViewport.width);
+  canvas.height = Math.floor(renderViewport.height);
+  canvas.style.width = `${Math.floor(cssViewport.width)}px`;
+  canvas.style.height = `${Math.floor(cssViewport.height)}px`;
+
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
+}
+
+async function renderCurrentSpread() {
+  if (!state.pdfDoc || state.isRendering) return;
+  state.isRendering = true;
+
+  try {
+    const { leftPage, rightPage } = getSpreadPages();
+    const refPageNum = leftPage || rightPage || 1;
+    const refPage = await state.pdfDoc.getPage(refPageNum);
+    const scale = await computeScale(refPage);
+
+    el.zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+
+    el.bookFrame.classList.toggle('mode-landscape', state.viewMode === 'landscape');
+    el.bookFrame.classList.toggle('mode-portrait', state.viewMode === 'portrait');
+
+    if (state.viewMode === 'portrait') {
+      await renderPageToCanvas(rightPage, el.rightCanvas, scale);
+      el.rightPageNum.textContent = `${rightPage}`;
+      el.leftPageNum.textContent = '';
+    } else {
+      await renderPageToCanvas(leftPage, el.leftCanvas, scale);
+      el.leftPageNum.textContent = leftPage ? `${leftPage}` : '';
+
+      if (rightPage) {
+        el.rightPageSlot.style.visibility = 'visible';
+        await renderPageToCanvas(rightPage, el.rightCanvas, scale);
+        el.rightPageNum.textContent = `${rightPage}`;
+      } else {
+        // Last odd page in landscape: blank right page matching left dimensions
+        el.rightCanvas.width = el.leftCanvas.width;
+        el.rightCanvas.height = el.leftCanvas.height;
+        el.rightCanvas.style.width = el.leftCanvas.style.width;
+        el.rightCanvas.style.height = el.leftCanvas.style.height;
+        el.rightCanvas.getContext('2d').clearRect(0, 0, el.rightCanvas.width, el.rightCanvas.height);
+        el.rightPageNum.textContent = '';
+      }
+    }
+
+    updateReaderControlsUI(leftPage, rightPage);
+    updatePanState();
+  } finally {
+    state.isRendering = false;
+  }
+}
+
+function updateReaderControlsUI(leftPage, rightPage) {
+  const activePage = state.viewMode === 'landscape' ? (leftPage || 1) : state.currentPage;
+  el.pageSlider.value = activePage;
+  el.pageJumpInput.value = activePage;
+  el.bookmarkCurrentPageNum.textContent = state.currentPage;
+
+  const progressPage = state.viewMode === 'landscape' ? (rightPage || leftPage || 1) : state.currentPage;
+  const pct = state.totalPages > 0 ? Math.min(100, Math.round((progressPage / state.totalPages) * 100)) : 0;
+  el.progressPercentLabel.textContent = `${pct}% dibaca`;
+  el.lastSavedPageLabel.textContent = `Penanda baca: Hal. ${state.currentPage} dari ${state.totalPages}`;
+
+  // Prev / Next button states
+  if (state.viewMode === 'portrait') {
+    el.prevPageBtn.disabled = state.currentPage <= 1;
+    el.nextPageBtn.disabled = state.currentPage >= state.totalPages;
+  } else {
+    el.prevPageBtn.disabled = (leftPage || 1) <= 1;
+    el.nextPageBtn.disabled = !rightPage || rightPage >= state.totalPages;
+  }
+
+  // Page stack thickness visual
+  const leftRatio = Math.min(1, (activePage - 1) / Math.max(1, state.totalPages));
+  const rightRatio = Math.min(1, (state.totalPages - progressPage) / Math.max(1, state.totalPages));
+  el.pageStackLeft.style.width = `${Math.max(2, Math.round(leftRatio * 9))}px`;
+  el.pageStackRight.style.width = `${Math.max(2, Math.round(rightRatio * 9))}px`;
+
+  // Bookmark ribbon visibility
+  const visiblePages = [leftPage, rightPage, state.currentPage].filter(Boolean);
+  const isBookmarked = state.bookmarks.some((bm) => visiblePages.includes(bm.page_number));
+  el.readingRibbon.classList.toggle('hidden', !isBookmarked);
+  el.toggleBookmarkBtn.classList.toggle('active', isBookmarked);
+}
+
+function updatePanState() {
+  const needsScroll =
+    el.readerStage.scrollWidth > el.readerStage.clientWidth + 4 ||
+    el.readerStage.scrollHeight > el.readerStage.clientHeight + 4;
+  el.readerStage.classList.toggle('can-pan', needsScroll);
+}
+
+// ================= 3D PAGE FLIP NAVIGATION =================
+function copyCanvasSnapshot(sourceCanvas, targetCanvas) {
+  targetCanvas.width = sourceCanvas.width;
+  targetCanvas.height = sourceCanvas.height;
+  const ctx = targetCanvas.getContext('2d');
+  ctx.drawImage(sourceCanvas, 0, 0);
+}
+
+async function turnPage(direction) {
+  if (!state.pdfDoc || state.isFlipping || state.isRendering) return;
+  const step = state.viewMode === 'landscape' ? 2 : 1;
+
+  let nextTarget = state.currentPage;
+  if (direction === 'next') {
+    if (state.viewMode === 'landscape') {
+      const { leftPage } = getSpreadPages();
+      if (leftPage + 2 > state.totalPages) return;
+      nextTarget = leftPage + 2;
+    } else {
+      if (state.currentPage >= state.totalPages) return;
+      nextTarget = state.currentPage + 1;
+    }
+  } else {
+    if (state.viewMode === 'landscape') {
+      const { leftPage } = getSpreadPages();
+      if (leftPage <= 1) return;
+      nextTarget = Math.max(1, leftPage - 2);
+    } else {
+      if (state.currentPage <= 1) return;
+      nextTarget = state.currentPage - 1;
+    }
+  }
+
+  state.isFlipping = true;
+
+  // Snapshot current page onto flip front
+  const frontSource = direction === 'next' ? el.rightCanvas : (state.viewMode === 'landscape' ? el.leftCanvas : el.rightCanvas);
+  copyCanvasSnapshot(frontSource, el.flipFrontCanvas);
+
+  state.currentPage = nextTarget;
+  await renderCurrentSpread();
+
+  // Snapshot destination page onto flip back
+  const backSource = direction === 'next' ? (state.viewMode === 'landscape' ? el.leftCanvas : el.rightCanvas) : el.rightCanvas;
+  copyCanvasSnapshot(backSource, el.flipBackCanvas);
+
+  // Trigger CSS 3D flip
+  el.flipCard.className = 'flip-card';
+  el.flipCard.classList.add(direction === 'next' ? 'from-right' : 'from-left');
+  el.flipOverlay.classList.remove('hidden');
+
+  // Force reflow before adding active transform class
+  void el.flipCard.offsetWidth;
+  el.flipCard.classList.add(direction === 'next' ? 'flip-next-active' : 'flip-prev-active');
+
+  setTimeout(() => {
+    el.flipOverlay.classList.add('hidden');
+    el.flipCard.className = 'flip-card';
+    state.isFlipping = false;
+  }, 430);
+
+  scheduleSaveProgress();
+}
+
+async function goToPage(pageNum) {
+  if (!state.pdfDoc) return;
+  const clamped = Math.min(state.totalPages, Math.max(1, Number(pageNum) || 1));
+  if (clamped === state.currentPage) return;
+  state.currentPage = clamped;
+  await renderCurrentSpread();
+  scheduleSaveProgress();
+}
+
+// ================= MODE & ZOOM CONTROLS =================
+function updateModeButtons() {
+  el.modePortraitBtn.classList.toggle('active', state.viewMode === 'portrait');
+  el.modeLandscapeBtn.classList.toggle('active', state.viewMode === 'landscape');
+}
+
+function updateZoomButtons() {
+  el.fitScreenBtn.classList.toggle('active', state.zoomMode === 'fit-screen');
+  el.fitWidthBtn.classList.toggle('active', state.zoomMode === 'fit-width');
+}
+
+async function setViewMode(mode) {
+  if (state.viewMode === mode) return;
+  state.viewMode = mode;
+  updateModeButtons();
+  await renderCurrentSpread();
+  scheduleSaveProgress();
+}
+
+async function setZoomMode(mode) {
+  state.zoomMode = mode;
+  updateZoomButtons();
+  await renderCurrentSpread();
+  scheduleSaveProgress();
+}
+
+async function setFocusMode(enabled, rerender = true) {
+  state.isFocusMode = Boolean(enabled);
+  el.readerView.classList.toggle('focus-mode', state.isFocusMode);
+  el.focusModeBtn.classList.toggle('active', state.isFocusMode);
+
+  if (state.isFocusMode) {
+    showToast('Mode Fokus aktif — tekan Z untuk keluar');
+  }
+
+  if (rerender && state.pdfDoc && state.zoomMode !== 'custom') {
+    await renderCurrentSpread();
+  }
+}
+
+async function adjustZoom(delta) {
+  const refPage = await state.pdfDoc.getPage(state.currentPage);
+  const currentScale = await computeScale(refPage);
+  state.zoomMode = 'custom';
+  state.zoomLevel = Math.min(3.0, Math.max(0.4, Number((currentScale + delta).toFixed(2))));
+  updateZoomButtons();
+  await renderCurrentSpread();
+  scheduleSaveProgress();
+}
+
+// ================= PERSISTENCE (MySQL) =================
+function scheduleSaveProgress(immediate = false) {
+  if (!state.currentBook) return;
+  el.saveStatusBadge.textContent = 'Menyimpan...';
+  el.saveStatusBadge.classList.add('saving');
+
+  clearTimeout(state.saveTimer);
+  state.saveTimer = setTimeout(() => {
+    saveProgressNow();
+  }, immediate ? 50 : 350);
+}
+
+async function saveProgressNow() {
+  if (!state.currentBook) return;
+  clearTimeout(state.saveTimer);
+  try {
+    const res = await fetch(`/api/books/${state.currentBook.id}/progress`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        last_page: state.currentPage,
+        total_pages: state.totalPages,
+        view_mode: state.viewMode,
+        zoom_mode: state.zoomMode,
+        zoom_level: state.zoomLevel
+      })
+    });
+    if (res.ok) {
+      el.saveStatusBadge.textContent = '✓ Tersimpan';
+      el.saveStatusBadge.classList.remove('saving');
+    }
+  } catch {
+    el.saveStatusBadge.textContent = 'Offline';
+  }
+}
+
+// ================= BOOKMARKS =================
+function renderBookmarksList() {
+  el.bookmarkCountBadge.textContent = state.bookmarks.length;
+  el.bookmarksList.innerHTML = '';
+
+  if (state.bookmarks.length === 0) {
+    el.bookmarksList.innerHTML = '<li style="color:var(--text-secondary);font-size:13px;">Belum ada penanda halaman.</li>';
+    return;
+  }
+
+  for (const bm of state.bookmarks) {
+    const li = document.createElement('li');
+    li.className = 'bookmark-item';
+    li.innerHTML = `
+      <div class="bookmark-item-info">
+        <div class="bookmark-item-page">Halaman ${bm.page_number}</div>
+        <div class="bookmark-item-label">${escapeHtml(bm.label || `Halaman ${bm.page_number}`)}</div>
+      </div>
+      <button class="btn-tool-icon" title="Hapus penanda" data-del-bm="${bm.id}">✕</button>
+    `;
+
+    li.addEventListener('click', (e) => {
+      if (e.target.closest('[data-del-bm]')) return;
+      goToPage(bm.page_number);
+    });
+
+    li.querySelector(`[data-del-bm="${bm.id}"]`).addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await deleteBookmark(bm.id);
+    });
+
+    el.bookmarksList.appendChild(li);
+  }
+}
+
+async function addOrToggleBookmark(customLabel = null) {
+  if (!state.currentBook) return;
+  const existing = state.bookmarks.find((bm) => bm.page_number === state.currentPage);
+
+  if (existing && customLabel === null) {
+    await deleteBookmark(existing.id);
+    return;
+  }
+
+  const label = (customLabel || el.bookmarkLabelInput.value || `Halaman ${state.currentPage}`).trim();
+  try {
+    const res = await fetch(`/api/books/${state.currentBook.id}/bookmarks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page_number: state.currentPage, label })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal menyimpan penanda.');
+    state.bookmarks = data.bookmarks;
+    el.bookmarkLabelInput.value = '';
+    renderBookmarksList();
+    const { leftPage, rightPage } = getSpreadPages();
+    updateReaderControlsUI(leftPage, rightPage);
+    showToast(`Halaman ${state.currentPage} ditandai.`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function deleteBookmark(bookmarkId) {
+  if (!state.currentBook) return;
+  try {
+    const res = await fetch(`/api/books/${state.currentBook.id}/bookmarks/${bookmarkId}`, {
+      method: 'DELETE'
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal menghapus penanda.');
+    state.bookmarks = data.bookmarks;
+    renderBookmarksList();
+    const { leftPage, rightPage } = getSpreadPages();
+    updateReaderControlsUI(leftPage, rightPage);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+// ================= EVENT LISTENERS =================
+function bindEvents() {
+  applyTheme(state.theme);
+
+  el.searchInput.addEventListener('input', (e) => {
+    state.searchQuery = e.target.value;
+    renderBookshelf();
+  });
+
+  el.openUploadBtn.addEventListener('click', () => el.fileInput.click());
+  el.emptyUploadBtn.addEventListener('click', () => el.fileInput.click());
+  el.dropZone.addEventListener('click', () => el.fileInput.click());
+  el.fileInput.addEventListener('change', (e) => {
+    if (e.target.files[0]) uploadPdfFile(e.target.files[0]);
+  });
+
+  el.dropZone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    el.dropZone.classList.add('drag-over');
+  });
+  el.dropZone.addEventListener('dragleave', () => el.dropZone.classList.remove('drag-over'));
+  el.dropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    el.dropZone.classList.remove('drag-over');
+    if (e.dataTransfer.files[0]) uploadPdfFile(e.dataTransfer.files[0]);
+  });
+
+  el.cancelDeleteBtn.addEventListener('click', () => {
+    state.pendingDeleteId = null;
+    el.deleteModal.classList.add('hidden');
+  });
+  el.confirmDeleteBtn.addEventListener('click', executeDeleteBook);
+
+  // Reader navigation
+  el.backToLibBtn.addEventListener('click', closeReader);
+  el.prevPageBtn.addEventListener('click', () => turnPage('prev'));
+  el.nextPageBtn.addEventListener('click', () => turnPage('next'));
+  el.leftPageSlot.addEventListener('click', () => {
+    if (state.viewMode === 'landscape' && !el.readerStage.classList.contains('can-pan')) {
+      turnPage('prev');
+    }
+  });
+  el.rightPageSlot.addEventListener('click', () => {
+    if (state.viewMode === 'landscape' && !el.readerStage.classList.contains('can-pan')) {
+      turnPage('next');
+    }
+  });
+
+  el.modePortraitBtn.addEventListener('click', () => setViewMode('portrait'));
+  el.modeLandscapeBtn.addEventListener('click', () => setViewMode('landscape'));
+  el.fitScreenBtn.addEventListener('click', () => setZoomMode('fit-screen'));
+  el.fitWidthBtn.addEventListener('click', () => setZoomMode('fit-width'));
+  el.zoomOutBtn.addEventListener('click', () => adjustZoom(-0.15));
+  el.zoomInBtn.addEventListener('click', () => adjustZoom(0.15));
+
+  document.querySelectorAll('.theme-dot').forEach((dot) => {
+    dot.addEventListener('click', () => applyTheme(dot.dataset.theme));
+  });
+
+  el.toggleBookmarkBtn.addEventListener('click', () => addOrToggleBookmark(null));
+  el.openBookmarksBtn.addEventListener('click', () => el.bookmarksDrawer.classList.toggle('hidden'));
+  el.closeBookmarksBtn.addEventListener('click', () => el.bookmarksDrawer.classList.add('hidden'));
+  el.saveBookmarkBtn.addEventListener('click', () => {
+    addOrToggleBookmark(el.bookmarkLabelInput.value.trim() || `Halaman ${state.currentPage}`);
+  });
+
+  el.focusModeBtn.addEventListener('click', () => setFocusMode(!state.isFocusMode));
+
+  el.fullscreenBtn.addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+      el.readerView.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  });
+
+  el.pageSlider.addEventListener('change', (e) => goToPage(e.target.value));
+  el.pageJumpInput.addEventListener('change', (e) => goToPage(e.target.value));
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', (e) => {
+    if (el.readerView.classList.contains('hidden')) return;
+    if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+
+    if (e.key === 'ArrowRight' || e.key === ' ') {
+      e.preventDefault();
+      turnPage('next');
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      turnPage('prev');
+    } else if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      adjustZoom(0.15);
+    } else if (e.key === '-') {
+      e.preventDefault();
+      adjustZoom(-0.15);
+    } else if (e.key.toLowerCase() === 'f') {
+      el.fullscreenBtn.click();
+    } else if (e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      setFocusMode(!state.isFocusMode);
+    } else if (e.key.toLowerCase() === 'b') {
+      addOrToggleBookmark(null);
+    } else if (e.key === 'Escape') {
+      if (!el.bookmarksDrawer.classList.contains('hidden')) {
+        el.bookmarksDrawer.classList.add('hidden');
+      } else if (state.isFocusMode) {
+        setFocusMode(false);
+      } else {
+        closeReader();
+      }
+    }
+  });
+
+  // Ctrl + Wheel zoom
+  el.readerStage.addEventListener(
+    'wheel',
+    (e) => {
+      if (!e.ctrlKey || !state.pdfDoc) return;
+      e.preventDefault();
+      adjustZoom(e.deltaY < 0 ? 0.12 : -0.12);
+    },
+    { passive: false }
+  );
+
+  // Drag-to-pan when zoomed
+  let isPanning = false;
+  let startX = 0;
+  let startY = 0;
+  let scrollLeft = 0;
+  let scrollTop = 0;
+
+  el.readerStage.addEventListener('mousedown', (e) => {
+    if (!el.readerStage.classList.contains('can-pan')) return;
+    isPanning = true;
+    el.readerStage.classList.add('is-panning');
+    startX = e.pageX - el.readerStage.offsetLeft;
+    startY = e.pageY - el.readerStage.offsetTop;
+    scrollLeft = el.readerStage.scrollLeft;
+    scrollTop = el.readerStage.scrollTop;
+  });
+
+  window.addEventListener('mouseup', () => {
+    isPanning = false;
+    el.readerStage.classList.remove('is-panning');
+  });
+
+  el.readerStage.addEventListener('mousemove', (e) => {
+    if (!isPanning) return;
+    e.preventDefault();
+    const x = e.pageX - el.readerStage.offsetLeft;
+    const y = e.pageY - el.readerStage.offsetTop;
+    el.readerStage.scrollLeft = scrollLeft - (x - startX);
+    el.readerStage.scrollTop = scrollTop - (y - startY);
+  });
+
+  // Re-fit on resize
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    if (!state.pdfDoc || state.zoomMode === 'custom') return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => renderCurrentSpread(), 150);
+  });
+
+  window.addEventListener('beforeunload', () => {
+    if (state.currentBook) {
+      navigator.sendBeacon?.(
+        `/api/books/${state.currentBook.id}/progress`
+      );
+      saveProgressNow();
+    }
+  });
+}
+
+bindEvents();
+loadBooks();
