@@ -76,7 +76,7 @@ PORT=3000
 
 # Storage: webdav | local | s3
 STORAGE_DRIVER=webdav
-WEBDAV_URL=https://nas.rsudkotajambi.id:5006/web/pdf-uploads
+WEBDAV_URL=https://nas.domain-anda.com:5006/web/pdf-uploads
 WEBDAV_USERNAME=isi_username_webdav
 WEBDAV_PASSWORD=isi_password_webdav
 
@@ -187,7 +187,7 @@ DS418j tidak mendukung Container Manager/Docker, jadi **WebDAV Server bawaan Syn
 2. **Di `.env` aplikasi lokal**
    ```env
    STORAGE_DRIVER=webdav
-   WEBDAV_URL=https://nas.rsudkotajambi.id:5006/web/pdf-uploads
+   WEBDAV_URL=https://nas.domain-anda.com:5006/web/pdf-uploads
    WEBDAV_USERNAME=isi_username_webdav
    WEBDAV_PASSWORD=isi_password_webdav
    # Jika sertifikat self-signed / CA privat:
@@ -201,7 +201,7 @@ DS418j tidak mendukung Container Manager/Docker, jadi **WebDAV Server bawaan Syn
 
 > Di `.env.example`, konfigurasi ini **sengaja dikomentari**. Aktifkan hanya jika Anda lebih memilih memakai drive yang di-mount.
 
-1. Di Windows, map drive `Z:` ke WebDAV NAS (`https://nas.rsudkotajambi.id:5006/web/pdf-uploads`).
+1. Di Windows, map drive `Z:` ke WebDAV NAS (`https://nas.domain-anda.com:5006/web/pdf-uploads`).
 2. Di `.env`, ubah/aktifkan:
    ```env
    STORAGE_DRIVER=local
