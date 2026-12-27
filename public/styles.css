@@ -153,6 +153,25 @@ html, body {
   transform: translateY(-1px);
 }
 
+/* Buku dengan progres 100%: tombol ulangi baca (bukan "lanjutkan") */
+.btn-finished {
+  background: var(--bg-elevated);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  box-shadow: none;
+}
+
+.btn-finished:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+body.theme-dark .btn-finished:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 .btn-secondary {
   background: var(--bg-elevated);
   color: var(--text-primary);

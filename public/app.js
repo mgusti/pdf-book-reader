@@ -331,6 +331,14 @@ function renderBookshelf() {
     const last = book.last_page || 1;
     const pct = getBookPercent(book);
     const hasRead = Boolean(book.last_read_at);
+    const isFinished = total > 0 && last >= total && pct >= 100;
+    const readLabel = isFinished
+      ? '↺ Ulangi Baca'
+      : hasRead && last > 1
+        ? `Lanjutkan (Hal. ${last})`
+        : 'Baca Buku';
+    const readBtnClass = isFinished ? 'btn btn-finished btn-read' : 'btn btn-primary btn-read';
+    const readTitle = isFinished ? 'Selesai dibaca. Klik untuk membaca ulang dari awal.' : '';
     const studiedVideo = Boolean(book.video_url && book.video_studied_at);
     const videoHtml = book.video_url
       ? `
@@ -370,8 +378,8 @@ function renderBookshelf() {
         </div>
         ${videoHtml}
         <div class="book-card-actions">
-          <button class="btn btn-primary btn-read" data-open="${book.id}">
-            ${hasRead && last > 1 ? `Lanjutkan (Hal. ${last})` : 'Baca Buku'}
+          <button class="${readBtnClass}" data-open="${book.id}"${readTitle ? ` title="${readTitle}"` : ''}>
+            ${readLabel}
           </button>
           <button class="btn-rename-icon" data-rename="${book.id}" title="Ubah judul">✏️</button>
           <button class="btn-delete-icon" data-delete="${book.id}" title="Hapus PDF">🗑️</button>
@@ -380,7 +388,7 @@ function renderBookshelf() {
     `;
 
     card.querySelectorAll(`[data-open="${book.id}"]`).forEach((node) => {
-      node.addEventListener('click', () => openBookReader(book.id));
+      node.addEventListener('click', () => openBookReader(book.id, { restart: isFinished }));
     });
 
     card.querySelector(`[data-video-edit="${book.id}"]`).addEventListener('click', (e) => {
@@ -670,7 +678,7 @@ async function saveVideoStudied(book, studied) {
 }
 
 // ================= BOOK READER =================
-async function openBookReader(bookId) {
+async function openBookReader(bookId, { restart = false } = {}) {
   el.libraryView.classList.add('hidden');
   el.readerView.classList.remove('hidden');
   el.readerLoading.classList.remove('hidden');
@@ -686,7 +694,7 @@ async function openBookReader(bookId) {
     state.viewMode = data.book.view_mode || 'landscape';
     state.zoomMode = data.book.zoom_mode || 'fit-screen';
     state.zoomLevel = Number(data.book.zoom_level) || 1.0;
-    state.currentPage = Math.max(1, Number(data.book.last_page) || 1);
+    state.currentPage = restart ? 1 : Math.max(1, Number(data.book.last_page) || 1);
 
     el.readerBookTitle.textContent = data.book.title;
     updateModeButtons();

@@ -22,7 +22,7 @@ Aplikasi web sederhana untuk membaca file PDF dengan pengalaman seperti membuka 
   - Filter **Video belum dipelajari** untuk mencari buku yang videonya belum ditonton. Mengganti tautan otomatis mereset status.
 - **Mode baca** portrait (1 halaman) / landscape (2 halaman seperti buku).
 - **Zoom fleksibel**: fit layar, fit lebar, atau zoom manual.
-- **Penanda baca otomatis**: halaman terakhir tersimpan dan dibuka kembali saat buku dipilih.
+- **Penanda baca otomatis**: halaman terakhir tersimpan dan dibuka kembali saat buku dipilih. Bila progres sudah **100%**, tombol berubah menjadi **↺ Ulangi Baca** (gaya outline berbeda) dan membuka buku dari halaman 1.
 - **Bookmark halaman** dengan label opsional.
 - **5 tema warna dari keluarga berbeda**: Kertas Hangat (`paper`), Hijau Daun (`sage`), Biru Batu (`slate`), Ungu Lembut (`plum`), dan Mode Malam (`dark`). Pemilih tersedia di rak buku maupun toolbar pembaca; pilihan tersimpan di browser. Permukaan diredam (tidak putih menyilaukan) dengan kontras teks memenuhi WCAG AA; tema `sepia` lama digabung ke `paper`.
 - **Mode fokus** (sembunyikan header & footer saat membaca).
