@@ -254,6 +254,28 @@ Jika suatu saat butuh object storage (MinIO di mesin lain, Cloudflare R2, Backbl
 
 Detail skema ada di [`schema.sql`](./schema.sql).
 
+## ⌨️ Keyboard Shortcut & Kontrol Pembaca
+
+Shortcut berikut aktif saat **halaman pembaca terbuka** (tidak aktif ketika kursor sedang di kolom input/textarea, misalnya pencarian, isi label bookmark, atau modal).
+
+| Tombol / Aksi | Fungsi |
+|---|---|
+| `→` / `Spasi` | Halaman/lembar berikutnya |
+| `←` | Halaman/lembar sebelumnya |
+| `+` / `=` | Perbesar zoom |
+| `-` | Perkecil zoom |
+| `B` | Tambah / lepas penanda (bookmark) halaman saat ini |
+| `Z` | Buka/tutup mode fokus (sembunyikan header & footer) |
+| `F` | Buka/tutup layar penuh (fullscreen) |
+| `Esc` | Tutup panel penanda → keluar dari mode fokus → kembali ke rak buku (berurutan) |
+
+Kontrol tambahan di pembaca:
+- Klik panah kiri/kanan atau sisi halaman (mode landscape) untuk pindah halaman.
+- `Ctrl` + scroll mouse untuk zoom.
+- Saat diperbesar (zoom custom), klik-tahan lalu seret untuk menggeser halaman (pan).
+- Input **Hal.** / slider di footer untuk lompat ke halaman tertentu.
+
+> Catatan: tombol `Z` juga terpakai untuk "redo" di beberapa editor saat mengetik, tapi di aplikasi ini shortcut pembaca sengaja dinonaktifkan ketika fokus berada di kolom input. Saat modal (ubah judul / tautan video) terbuka, `Esc` menutup modal.
 ## ⚠️ Catatan
 
 - Folder upload lokal (`UPLOAD_DIR`, default `uploads/`) **tidak disertakan ke git** (lihat `.gitignore`).
