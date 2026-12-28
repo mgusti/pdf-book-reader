@@ -109,6 +109,24 @@ const el = {
   loadMoreWrap: document.getElementById('loadMoreWrap'),
   loadMoreInfo: document.getElementById('loadMoreInfo'),
   loadMoreBtn: document.getElementById('loadMoreBtn'),
+  learningProgressCard: document.getElementById('learningProgressCard'),
+  lpOverallSubtitle: document.getElementById('lpOverallSubtitle'),
+  lpOverallPct: document.getElementById('lpOverallPct'),
+  lpMainTrack: document.getElementById('lpMainTrack'),
+  lpMainFill: document.getElementById('lpMainFill'),
+  lpBooksPct: document.getElementById('lpBooksPct'),
+  lpBooksValue: document.getElementById('lpBooksValue'),
+  lpBooksSub: document.getElementById('lpBooksSub'),
+  lpBooksFill: document.getElementById('lpBooksFill'),
+  lpPagesPct: document.getElementById('lpPagesPct'),
+  lpPagesValue: document.getElementById('lpPagesValue'),
+  lpPagesSub: document.getElementById('lpPagesSub'),
+  lpPagesFill: document.getElementById('lpPagesFill'),
+  lpVideosPct: document.getElementById('lpVideosPct'),
+  lpVideosValue: document.getElementById('lpVideosValue'),
+  lpVideosSub: document.getElementById('lpVideosSub'),
+  lpVideosFill: document.getElementById('lpVideosFill'),
+  scrollTopBtn: document.getElementById('scrollTopBtn'),
   emptyState: document.getElementById('emptyState'),
 
   // Reader
@@ -459,7 +477,83 @@ function resetLibraryFilters() {
   renderBookshelf();
 }
 
+function renderLearningProgress() {
+  if (!el.learningProgressCard) return;
+  const totalBooks = state.books.length;
+  if (totalBooks === 0) {
+    el.learningProgressCard.classList.add('hidden');
+    return;
+  }
+  el.learningProgressCard.classList.remove('hidden');
+
+  const finishedBooks = state.books.filter(
+    (b) => Boolean(b.filename) && Number(b.total_pages) > 0 && Number(b.last_page) >= Number(b.total_pages)
+  ).length;
+  const readingBooks = state.books.filter(
+    (b) =>
+      Boolean(b.last_read_at) &&
+      !(Boolean(b.filename) && Number(b.total_pages) > 0 && Number(b.last_page) >= Number(b.total_pages))
+  ).length;
+  const booksPct = totalBooks > 0 ? Math.round((finishedBooks / totalBooks) * 100) : 0;
+
+  const totalPages = state.books.reduce((sum, b) => sum + Math.max(0, Number(b.total_pages) || 0), 0);
+  const readPages = state.books.reduce((sum, b) => {
+    const t = Math.max(0, Number(b.total_pages) || 0);
+    if (!t || !b.last_read_at) return sum;
+    return sum + Math.min(t, Math.max(1, Number(b.last_page) || 1));
+  }, 0);
+  const pagesPct = totalPages > 0 ? Math.round((readPages / totalPages) * 100) : 0;
+
+  const booksWithVideo = state.books.filter((b) => Boolean(b.video_url));
+  const totalVideos = booksWithVideo.length;
+  const studiedVideos = booksWithVideo.filter((b) => Boolean(b.video_studied_at)).length;
+  const videosPct = totalVideos > 0 ? Math.round((studiedVideos / totalVideos) * 100) : 0;
+
+  const activeDimensions = [booksPct];
+  if (totalPages > 0) activeDimensions.push(pagesPct);
+  if (totalVideos > 0) activeDimensions.push(videosPct);
+  const overallPct = Math.round(activeDimensions.reduce((a, b) => a + b, 0) / activeDimensions.length);
+
+  el.lpOverallPct.textContent = `${overallPct}%`;
+  el.lpOverallSubtitle.textContent = `${finishedBooks} buku selesai • ${readPages.toLocaleString('id-ID')} hal. dibaca • ${studiedVideos} video diklik`;
+  el.lpMainTrack.setAttribute('aria-valuenow', String(overallPct));
+  el.lpMainFill.style.width = `${overallPct}%`;
+
+  el.lpBooksPct.textContent = `${booksPct}%`;
+  el.lpBooksValue.textContent = `${finishedBooks} / ${totalBooks} buku`;
+  el.lpBooksSub.textContent =
+    readingBooks > 0
+      ? `${readingBooks} sedang dibaca`
+      : finishedBooks === totalBooks
+        ? 'Semua buku selesai!'
+        : 'Siap dibaca';
+  el.lpBooksFill.style.width = `${booksPct}%`;
+
+  el.lpPagesPct.textContent = `${pagesPct}%`;
+  el.lpPagesValue.textContent = `${readPages.toLocaleString('id-ID')} / ${totalPages.toLocaleString('id-ID')} hal.`;
+  el.lpPagesSub.textContent =
+    totalPages > 0
+      ? `${Math.max(0, totalPages - readPages).toLocaleString('id-ID')} halaman tersisa`
+      : 'Belum ada halaman PDF';
+  el.lpPagesFill.style.width = `${pagesPct}%`;
+
+  el.lpVideosPct.textContent = `${videosPct}%`;
+  el.lpVideosValue.textContent = `${studiedVideos} / ${totalVideos} video`;
+  el.lpVideosSub.textContent =
+    totalVideos === 0
+      ? 'Belum ada tautan video'
+      : studiedVideos === totalVideos
+        ? 'Semua video sudah diklik'
+        : `${totalVideos - studiedVideos} video belum diklik`;
+  el.lpVideosFill.style.width = `${videosPct}%`;
+
+  el.learningProgressCard.querySelectorAll('.lp-metric').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.lpFilter === state.statusFilter);
+  });
+}
+
 function renderBookshelf() {
+  renderLearningProgress();
   const letters = getAvailableLetters();
   if (state.letterFilter !== 'all' && !letters.includes(state.letterFilter)) {
     state.letterFilter = 'all';
@@ -2008,6 +2102,29 @@ function bindEvents() {
     resetLibraryPagination();
     renderBookshelf();
   });
+
+  if (el.learningProgressCard) {
+    el.learningProgressCard.addEventListener('click', (e) => {
+      const metric = e.target.closest('.lp-metric[data-lp-filter]');
+      if (!metric) return;
+      const targetFilter = metric.dataset.lpFilter;
+      state.statusFilter = state.statusFilter === targetFilter ? 'all' : targetFilter;
+      localStorage.setItem('pdf_reader_status_filter', state.statusFilter);
+      resetLibraryPagination();
+      renderBookshelf();
+    });
+  }
+
+  if (el.scrollTopBtn) {
+    const updateScrollTopBtn = () => {
+      const show = !el.libraryView.classList.contains('hidden') && window.scrollY > 360;
+      el.scrollTopBtn.classList.toggle('hidden', !show);
+    };
+    window.addEventListener('scroll', updateScrollTopBtn, { passive: true });
+    el.scrollTopBtn.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
 
   el.letterFilter.addEventListener('click', (e) => {
     const chip = e.target.closest('.letter-chip');

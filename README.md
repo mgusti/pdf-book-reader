@@ -15,6 +15,7 @@ Aplikasi web sederhana untuk membaca file PDF dengan pengalaman seperti membuka 
   - Tambah part kapan saja dari kartu buku (tombol **＋📄**) atau dari panel **📄 Part** di pembaca; part baru selalu masuk di urutan paling akhir.
   - Seluruh halaman part dibaca **berkesinambungan** (penanda baca, slider, dan bookmark memakai nomor halaman gabungan). Urutan part bisa diubah (▲/▼) atau part dihapus dari panel Part; bookmark otomatis disesuaikan.
 - **Tambah entri tanpa PDF**: bisa simpan **judul + tautan video** dulu, lalu **unggah PDF menyusul** dari kartu buku (tombol "Upload PDF" / klik sampul entri). Bisa juga langsung memilih beberapa PDF sekaligus untuk dijadikan part berurutan.
+- **Progres belajar di halaman utama**: kartu ringkasan dengan *progress bar* keseluruhan serta rincian **Buku selesai**, **Halaman dibaca**, dan **Video dipelajari** (dihitung dari tautan video yang sudah diklik/ditandai), sekaligus bisa diklik untuk memfilter rak buku, ditambah tombol **kembali ke atas (`↑`)** saat scroll panjang.
 - **Rak buku & pencarian cepat**:
   - Kolom pencarian judul dilengkapi tombol **Cari**, tombol bersihkan (**✕**), serta **dropdown hasil pencarian cepat** (klik langsung membuka buku atau melampirkan PDF).
   - Pintasan keyboard **`/`** atau **`Ctrl+K`** di rak buku untuk langsung fokus ke pencarian.

@@ -77,6 +77,51 @@
       </section>
       <input type="file" id="attachFileInput" accept="application/pdf,.pdf" multiple hidden />
 
+      <!-- Learning Progress Summary -->
+      <section id="learningProgressCard" class="learning-progress-card hidden" aria-label="Ringkasan progres belajar">
+        <div class="lp-header">
+          <div class="lp-title-group">
+            <span class="lp-title">📊 Progres Belajar</span>
+            <span id="lpOverallSubtitle" class="lp-subtitle">0 buku selesai • 0 hal. dibaca • 0 video diklik</span>
+          </div>
+          <span id="lpOverallPct" class="lp-overall-badge">0%</span>
+        </div>
+        <div class="lp-main-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="lpMainTrack">
+          <div class="lp-main-fill" id="lpMainFill" style="width: 0%"></div>
+        </div>
+        <div class="lp-metrics">
+          <button type="button" class="lp-metric" data-lp-filter="finished" title="Klik untuk filter buku selesai">
+            <div class="lp-metric-top">
+              <span class="lp-metric-label">📚 Buku Selesai</span>
+              <span id="lpBooksPct" class="lp-metric-pct">0%</span>
+            </div>
+            <div class="lp-metric-value" id="lpBooksValue">0 / 0 buku</div>
+            <div class="lp-metric-sub" id="lpBooksSub">Belum ada buku</div>
+            <div class="lp-mini-track"><div class="lp-mini-fill" id="lpBooksFill" style="width: 0%"></div></div>
+          </button>
+
+          <button type="button" class="lp-metric" data-lp-filter="reading" title="Klik untuk filter buku yang sedang dibaca">
+            <div class="lp-metric-top">
+              <span class="lp-metric-label">📄 Halaman Dibaca</span>
+              <span id="lpPagesPct" class="lp-metric-pct">0%</span>
+            </div>
+            <div class="lp-metric-value" id="lpPagesValue">0 / 0 hal.</div>
+            <div class="lp-metric-sub" id="lpPagesSub">Total dari seluruh PDF</div>
+            <div class="lp-mini-track"><div class="lp-mini-fill" id="lpPagesFill" style="width: 0%"></div></div>
+          </button>
+
+          <button type="button" class="lp-metric" data-lp-filter="video-pending" title="Klik untuk filter video yang belum diklik">
+            <div class="lp-metric-top">
+              <span class="lp-metric-label">▶ Video Dipelajari</span>
+              <span id="lpVideosPct" class="lp-metric-pct">0%</span>
+            </div>
+            <div class="lp-metric-value" id="lpVideosValue">0 / 0 video</div>
+            <div class="lp-metric-sub" id="lpVideosSub">Dihitung dari tautan yang diklik</div>
+            <div class="lp-mini-track"><div class="lp-mini-fill lp-mini-fill-video" id="lpVideosFill" style="width: 0%"></div></div>
+          </button>
+        </div>
+      </section>
+
       <!-- Stats & Filter Bar -->
       <section class="lib-stats" id="libStats">
         <div class="lib-stats-row">
@@ -127,6 +172,7 @@
         <button id="emptyUploadBtn" class="btn btn-primary">+ Upload PDF Sekarang</button>
       </div>
     </main>
+    <button type="button" id="scrollTopBtn" class="scroll-top-btn hidden" title="Kembali ke atas" aria-label="Kembali ke atas">↑</button>
   </div>
 
   <!-- READER VIEW -->
