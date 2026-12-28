@@ -33,9 +33,47 @@ const pool = mysql.createPool({
   waitForConnections: true,
   connectionLimit: Number(process.env.DB_CONNECTION_LIMIT || 10),
   queueLimit: 0,
-  connectTimeout: Number(process.env.DB_CONNECT_TIMEOUT || 10000),
+  // Default 30s: beberapa MySQL remote lambat mengirim handshake awal (DNS/reverse lookup).
+  connectTimeout: Number(process.env.DB_CONNECT_TIMEOUT || 30000),
+  // Jaga koneksi TCP tetap hidup agar tidak diputus NAT/firewall saat idle.
+  enableKeepAlive: true,
+  keepAliveInitialDelay: Number(process.env.DB_KEEPALIVE_INITIAL_DELAY_MS || 10000),
+  // Biarkan koneksi pool tetap tersedia (default 0 = tidak ditutup otomatis oleh client).
+  // Keepalive ping di bawah yang menjaga koneksi tetap "hidup" saat idle.
+  idleTimeout: Number(process.env.DB_IDLE_TIMEOUT_MS || 0),
+  maxIdle: Number(process.env.DB_MAX_IDLE || 10),
   ssl: buildSslConfig()
 });
+
+// Ping berkala supaya koneksi pool tidak "idle" terlalu lama lalu diputus oleh MySQL server
+// (wait_timeout) / firewall. Default 60 detik; set DB_KEEPALIVE_MS=0 untuk menonaktifkan.
+let keepAliveTimer = null;
+function startKeepAlive() {
+  const ms = Number(process.env.DB_KEEPALIVE_MS || 60000);
+  if (!Number.isFinite(ms) || ms <= 0 || keepAliveTimer) return;
+  keepAliveTimer = setInterval(async () => {
+    try {
+      await pool.query('SELECT 1');
+    } catch (err) {
+      console.warn('[db] keepalive ping gagal (akan dicoba lagi):', err.message || err);
+    }
+  }, ms);
+  // Jangan mencegah proses exit kalau suatu saat dipakai sebagai script.
+  if (typeof keepAliveTimer.unref === 'function') keepAliveTimer.unref();
+}
+
+async function getServerTimeoutInfo() {
+  try {
+    const [rows] = await pool.query(
+      "SHOW VARIABLES WHERE Variable_name IN ('wait_timeout','interactive_timeout')"
+    );
+    const info = {};
+    for (const row of rows) info[row.Variable_name] = Number(row.Value);
+    return info;
+  } catch (_) {
+    return null;
+  }
+}
 
 async function ensureSchema() {
   const conn = await pool.getConnection();
@@ -92,4 +130,4 @@ async function ensureSchema() {
   }
 }
 
-module.exports = { pool, ensureSchema };
+module.exports = { pool, ensureSchema, startKeepAlive, getServerTimeoutInfo };

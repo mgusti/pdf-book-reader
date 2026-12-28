@@ -100,6 +100,10 @@ DB_NAME=pdf_book_reader
 DB_SSL=false
 # DB_SSL_REJECT_UNAUTHORIZED=true
 # DB_SSL_CA_PATH=/path/to/ca.pem
+
+# Opsional: tuning koneksi MySQL remote
+# DB_CONNECT_TIMEOUT=30000      # naikkan jika handshake MySQL remote lambat (ETIMEDOUT)
+# DB_KEEPALIVE_MS=60000         # ping berkala agar koneksi idle tidak diputus server/firewall (0 = nonaktif)
 ```
 
 ### 4. Siapkan database
@@ -285,7 +289,15 @@ Kontrol tambahan di pembaca:
 
 ## 🧪 Troubleshooting
 
-- **`Gagal menginisialisasi database MySQL`**
+- **`Gagal menginisialisasi database / server: connect ETIMEDOUT`**
+  - Biasanya port MySQL (`3306`) sudah terbuka, tapi **handshake MySQL lambat** (mis. DNS reverse lookup di server MySQL / latency jaringan) sehingga koneksi keburu timeout.
+  - Naikkan timeout koneksi di `.env`: `DB_CONNECT_TIMEOUT=30000` (atau `60000` jika masih lambat).
+  - Jika Anda mengelola server MySQL sendiri, pertimbangkan `skip_name_resolve=ON` di konfigurasi MySQL untuk menghilangkan delay handshake.
+- **Koneksi MySQL putus setelah lama idle (aplikasi dibiarkan menyala)**
+  - Aplikasi sekarang mengaktifkan TCP keepalive dan **ping berkala** (`SELECT 1`, default tiap `DB_KEEPALIVE_MS=60000`) agar koneksi tidak diputus oleh `wait_timeout` MySQL / NAT / firewall.
+  - Saat startup, server menampilkan `wait_timeout`/`interactive_timeout` MySQL dan memberi warning jika `DB_KEEPALIVE_MS` terlalu besar.
+  - Jika masih putus, set `DB_KEEPALIVE_MS` lebih kecil dari `wait_timeout` server (contoh: `DB_KEEPALIVE_MS=30000`).
+- **`Gagal menginisialisasi database MySQL` (umum)**
   - Cek `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` di `.env`.
   - Pastikan database sudah dibuat dan user punya izin `CREATE TABLE` (untuk inisialisasi otomatis).
   - Untuk MySQL remote, cek firewall/whitelist IP dan pengaturan SSL.

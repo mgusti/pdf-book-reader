@@ -8,7 +8,7 @@ const { loadEnv } = require('./env');
 // Muat variabel dari file .env (jika ada) sebelum membaca process.env
 loadEnv();
 
-const { pool, ensureSchema } = require('./db');
+const { pool, ensureSchema, startKeepAlive, getServerTimeoutInfo } = require('./db');
 const { createStorage, buildSafeFilename } = require('./storage');
 
 const app = express();
@@ -391,6 +391,25 @@ function startServer() {
   const dbHost = process.env.DB_HOST || '127.0.0.1';
   const dbName = process.env.DB_NAME || 'pdf_book_reader';
 
+  const onListening = async (label) => {
+    console.log(label);
+    console.log(`Terhubung ke MySQL: ${dbHost}/${dbName}`);
+    console.log(`Storage: ${storage.describe()}`);
+
+    // Jaga koneksi DB tetap hidup saat app idle (lokal).
+    startKeepAlive();
+
+    const info = await getServerTimeoutInfo();
+    if (info && (info.wait_timeout || info.interactive_timeout)) {
+      const wait = info.wait_timeout;
+      const keepAliveMs = Number(process.env.DB_KEEPALIVE_MS || 60000);
+      console.log(`[db] MySQL timeout server: wait_timeout=${wait}s, interactive_timeout=${info.interactive_timeout}s`);
+      if (Number.isFinite(wait) && wait > 0 && keepAliveMs >= wait * 1000) {
+        console.warn(`[db] Peringatan: DB_KEEPALIVE_MS (${keepAliveMs}ms) >= wait_timeout (${wait}s). Set DB_KEEPALIVE_MS lebih kecil agar koneksi tidak diputus saat idle.`);
+      }
+    }
+  };
+
   if (HTTPS_ENABLED) {
     if (!SSL_KEY_PATH || !SSL_CERT_PATH) {
       throw new Error('HTTPS_ENABLED=true tetapi SSL_KEY_PATH / SSL_CERT_PATH belum diisi.');
@@ -414,19 +433,13 @@ function startServer() {
     }
 
     https.createServer(httpsOptions, app).listen(HTTPS_PORT, HOST, () => {
-      console.log(`PDF Book Reader (HTTPS) berjalan di https://localhost:${HTTPS_PORT}`);
-      console.log(`Listening di ${HOST}:${HTTPS_PORT} (TCP)`);
-      console.log(`Terhubung ke MySQL: ${dbHost}/${dbName}`);
-      console.log(`Storage: ${storage.describe()}`);
+      void onListening(`PDF Book Reader (HTTPS) berjalan di https://localhost:${HTTPS_PORT}\nListening di ${HOST}:${HTTPS_PORT} (TCP)`);
     });
     return;
   }
 
   app.listen(PORT, HOST, () => {
-    console.log(`PDF Book Reader berjalan di http://localhost:${PORT}`);
-    console.log(`Listening di ${HOST}:${PORT}`);
-    console.log(`Terhubung ke MySQL: ${dbHost}/${dbName}`);
-    console.log(`Storage: ${storage.describe()}`);
+    void onListening(`PDF Book Reader berjalan di http://localhost:${PORT}\nListening di ${HOST}:${PORT}`);
   });
 }
 
@@ -436,6 +449,6 @@ ensureSchema()
   })
   .catch((err) => {
     console.error('Gagal menginisialisasi database / server:', err.message || err);
-    console.error('Periksa konfigurasi .env (DB_*, HTTPS_*, SSL_*).');
+    console.error('Periksa konfigurasi .env (DB_HOST/PORT/USER/PASSWORD/NAME, DB_CONNECT_TIMEOUT, HTTPS_*, SSL_*).');
     process.exit(1);
   });
