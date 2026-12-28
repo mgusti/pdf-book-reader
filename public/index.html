@@ -38,7 +38,7 @@
     <main class="lib-main">
       <!-- Dropzone Banner -->
       <section id="dropZone" class="drop-zone" tabindex="0">
-        <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden />
+        <input type="file" id="fileInput" accept="application/pdf,.pdf" multiple hidden />
         <div class="drop-zone-content">
           <div class="drop-icon">📄</div>
           <div>
@@ -253,10 +253,26 @@
     <div class="modal-card">
       <h3>Hapus Buku PDF?</h3>
       <p id="deleteModalDesc">Buku ini dan seluruh penanda bacanya akan dihapus permanen.</p>
+      <div id="deleteLoading" class="modal-loading hidden">
+        <span class="mini-spinner"></span>
+        <span>Menghapus buku...</span>
+      </div>
       <div class="modal-actions">
         <button id="cancelDeleteBtn" class="btn btn-secondary">Batal</button>
-        <button id="confirmDeleteBtn" class="btn btn-danger">Ya, Hapus</button>
+        <button id="confirmDeleteBtn" class="btn btn-danger">
+          <span id="deleteBtnSpinner" class="mini-spinner light hidden"></span>
+          <span id="confirmDeleteBtnText">Ya, Hapus</span>
+        </button>
       </div>
+    </div>
+  </div>
+
+  <!-- Global Action Loading Overlay (upload / delete) -->
+  <div id="actionLoading" class="action-loading hidden" role="status" aria-live="polite">
+    <div class="action-loading-card">
+      <span class="spinner"></span>
+      <strong id="actionLoadingTitle">Memproses...</strong>
+      <span id="actionLoadingSub" class="action-loading-sub">Mohon tunggu sebentar</span>
     </div>
   </div>
 

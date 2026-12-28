@@ -109,8 +109,14 @@ const el = {
 
   deleteModal: document.getElementById('deleteModal'),
   deleteModalDesc: document.getElementById('deleteModalDesc'),
+  deleteLoading: document.getElementById('deleteLoading'),
   cancelDeleteBtn: document.getElementById('cancelDeleteBtn'),
   confirmDeleteBtn: document.getElementById('confirmDeleteBtn'),
+  deleteBtnSpinner: document.getElementById('deleteBtnSpinner'),
+  confirmDeleteBtnText: document.getElementById('confirmDeleteBtnText'),
+  actionLoading: document.getElementById('actionLoading'),
+  actionLoadingTitle: document.getElementById('actionLoadingTitle'),
+  actionLoadingSub: document.getElementById('actionLoadingSub'),
   renameModal: document.getElementById('renameModal'),
   renameForm: document.getElementById('renameForm'),
   renameInput: document.getElementById('renameInput'),
@@ -125,6 +131,25 @@ const el = {
 };
 
 // ================= UTILITIES =================
+function setActionLoading(title, sub = 'Mohon tunggu sebentar') {
+  if (!el.actionLoading) return;
+  if (!title) {
+    el.actionLoading.classList.add('hidden');
+    return;
+  }
+  el.actionLoadingTitle.textContent = title;
+  el.actionLoadingSub.textContent = sub;
+  el.actionLoading.classList.remove('hidden');
+}
+
+function setDeleteLoading(active) {
+  el.deleteLoading.classList.toggle('hidden', !active);
+  el.deleteBtnSpinner.classList.toggle('hidden', !active);
+  el.cancelDeleteBtn.disabled = active;
+  el.confirmDeleteBtn.disabled = active;
+  el.confirmDeleteBtnText.textContent = active ? 'Menghapus...' : 'Ya, Hapus';
+}
+
 function showToast(message, isError = false) {
   const toast = document.createElement('div');
   toast.className = `toast${isError ? ' error' : ''}`;
@@ -472,53 +497,107 @@ async function renderBookCover(book) {
 }
 
 // ================= UPLOAD & DELETE =================
-function uploadPdfFile(file) {
-  if (!file) return;
-  if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-    showToast('Hanya file PDF yang diperbolehkan.', true);
-    return;
+function uploadSinglePdfFile(file, index, total) {
+  return new Promise((resolve) => {
+    if (!file) {
+      resolve({ ok: false, skipped: true });
+      return;
+    }
+
+    const isPdf = file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
+    if (!isPdf) {
+      showToast(`"${file.name}" dilewati (bukan PDF).`, true);
+      resolve({ ok: false, skipped: true });
+      return;
+    }
+
+    const labelPrefix = total > 1 ? `(${index}/${total}) ` : '';
+    const formData = new FormData();
+    formData.append('pdf', file);
+
+    el.uploadProgressWrap.classList.remove('hidden');
+    el.uploadProgressBar.style.width = '0%';
+    el.uploadProgressText.textContent = `Mengunggah ${labelPrefix}${file.name}...`;
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/books/upload');
+
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) {
+        const pct = Math.round((e.loaded / e.total) * 100);
+        el.uploadProgressBar.style.width = `${pct}%`;
+        el.uploadProgressText.textContent = `Mengunggah ${labelPrefix}${pct}% — ${file.name}`;
+      }
+    };
+
+    xhr.onload = () => {
+      try {
+        const data = JSON.parse(xhr.responseText);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (total === 1) {
+            showToast(`"${data.book.title}" berhasil ditambahkan!`);
+          }
+          resolve({ ok: true, title: data.book?.title || file.name });
+        } else {
+          showToast(data.error || `Gagal mengunggah "${file.name}".`, true);
+          resolve({ ok: false });
+        }
+      } catch {
+        showToast(`Respon server tidak valid saat mengunggah "${file.name}".`, true);
+        resolve({ ok: false });
+      }
+    };
+
+    xhr.onerror = () => {
+      showToast(`Koneksi gagal saat mengunggah "${file.name}".`, true);
+      resolve({ ok: false });
+    };
+
+    xhr.send(formData);
+  });
+}
+
+async function uploadPdfFiles(fileList) {
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (files.length === 0) return;
+
+  let success = 0;
+  let failed = 0;
+
+  el.openUploadBtn.disabled = true;
+  el.emptyUploadBtn.disabled = true;
+  setActionLoading(
+    files.length > 1 ? `Mengunggah ${files.length} PDF...` : `Mengunggah ${files[0].name}...`,
+    'File sedang dikirim dan disimpan ke storage'
+  );
+
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const result = await uploadSinglePdfFile(files[i], i + 1, files.length);
+      if (result.ok) success++;
+      else if (!result.skipped) failed++;
+    }
+
+    if (success > 0) {
+      setActionLoading('Menyimpan ke rak buku...', 'Memperbarui daftar buku');
+      await loadBooks();
+    }
+  } finally {
+    setActionLoading(null);
+    el.uploadProgressWrap.classList.add('hidden');
+    el.uploadProgressBar.style.width = '0%';
+    el.fileInput.value = '';
+    el.openUploadBtn.disabled = false;
+    el.emptyUploadBtn.disabled = false;
   }
 
-  const formData = new FormData();
-  formData.append('pdf', file);
-
-  el.uploadProgressWrap.classList.remove('hidden');
-  el.uploadProgressBar.style.width = '0%';
-  el.uploadProgressText.textContent = `Mengunggah ${file.name}...`;
-
-  const xhr = new XMLHttpRequest();
-  xhr.open('POST', '/api/books/upload');
-
-  xhr.upload.onprogress = (e) => {
-    if (e.lengthComputable) {
-      const pct = Math.round((e.loaded / e.total) * 100);
-      el.uploadProgressBar.style.width = `${pct}%`;
-      el.uploadProgressText.textContent = `Mengunggah ${pct}%`;
-    }
-  };
-
-  xhr.onload = () => {
-    el.uploadProgressWrap.classList.add('hidden');
-    el.fileInput.value = '';
-    try {
-      const data = JSON.parse(xhr.responseText);
-      if (xhr.status >= 200 && xhr.status < 300) {
-        showToast(`"${data.book.title}" berhasil ditambahkan!`);
-        loadBooks();
-      } else {
-        showToast(data.error || 'Gagal mengunggah PDF.', true);
-      }
-    } catch {
-      showToast('Respon server tidak valid.', true);
-    }
-  };
-
-  xhr.onerror = () => {
-    el.uploadProgressWrap.classList.add('hidden');
-    showToast('Koneksi gagal saat mengunggah.', true);
-  };
-
-  xhr.send(formData);
+  if (files.length > 1) {
+    const parts = [`${success} berhasil`];
+    if (failed > 0) parts.push(`${failed} gagal`);
+    const skipped = files.length - success - failed;
+    if (skipped > 0) parts.push(`${skipped} dilewati`);
+    showToast(`Upload selesai: ${parts.join(', ')}.`, failed > 0);
+  }
 }
 
 function confirmDeleteBook(book) {
@@ -531,17 +610,24 @@ async function executeDeleteBook() {
   if (!state.pendingDeleteId) return;
   const id = state.pendingDeleteId;
   state.pendingDeleteId = null;
-  el.deleteModal.classList.add('hidden');
+
+  setDeleteLoading(true);
+  setActionLoading('Menghapus buku...', 'Menghapus data dan file PDF dari storage');
 
   try {
     const res = await fetch(`/api/books/${id}`, { method: 'DELETE' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Gagal menghapus buku.');
     state.coverCache.delete(id);
+    await loadBooks();
+    el.deleteModal.classList.add('hidden');
     showToast('Buku berhasil dihapus.');
-    loadBooks();
   } catch (err) {
+    el.deleteModal.classList.add('hidden');
     showToast(err.message, true);
+  } finally {
+    setDeleteLoading(false);
+    setActionLoading(null);
   }
 }
 
@@ -1169,7 +1255,7 @@ function bindEvents() {
   el.emptyUploadBtn.addEventListener('click', () => el.fileInput.click());
   el.dropZone.addEventListener('click', () => el.fileInput.click());
   el.fileInput.addEventListener('change', (e) => {
-    if (e.target.files[0]) uploadPdfFile(e.target.files[0]);
+    if (e.target.files && e.target.files.length > 0) uploadPdfFiles(e.target.files);
   });
 
   el.dropZone.addEventListener('dragover', (e) => {
@@ -1180,7 +1266,7 @@ function bindEvents() {
   el.dropZone.addEventListener('drop', (e) => {
     e.preventDefault();
     el.dropZone.classList.remove('drag-over');
-    if (e.dataTransfer.files[0]) uploadPdfFile(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) uploadPdfFiles(e.dataTransfer.files);
   });
 
   el.cancelDeleteBtn.addEventListener('click', () => {
