@@ -4,9 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Pustaka PDF — Pembaca Buku Digital</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📖</text></svg>" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body class="theme-paper">
+  <script>
+    // Terapkan tema tersimpan sebelum konten dirender agar tidak berkedip warna kertas hangat.
+    (function () {
+      var t = localStorage.getItem('pdf_reader_theme');
+      var cls = ['paper', 'sage', 'slate', 'plum', 'dark'].indexOf(t) !== -1 ? 'theme-' + t : 'theme-paper';
+      document.documentElement.classList.add(cls);
+      document.body.className = cls;
+    })();
+  </script>
   <!-- LIBRARY VIEW -->
   <div id="libraryView" class="library-view">
     <header class="lib-header">
@@ -18,10 +28,13 @@
         </div>
       </div>
       <div class="lib-actions">
-        <div class="search-box">
+        <form id="searchForm" class="search-box" role="search">
           <span class="search-icon">🔍</span>
-          <input type="search" id="searchInput" placeholder="Cari judul buku..." autocomplete="off" />
-        </div>
+          <input type="search" id="searchInput" placeholder="Cari judul buku... ( / )" autocomplete="off" aria-label="Cari judul buku" />
+          <button type="button" id="clearSearchBtn" class="search-clear-btn hidden" title="Bersihkan pencarian" aria-label="Bersihkan pencarian">✕</button>
+          <button type="submit" id="searchBtn" class="btn btn-secondary btn-sm search-submit-btn" title="Cari judul buku">Cari</button>
+          <div id="quickSearchDropdown" class="quick-search-dropdown hidden" role="listbox" aria-label="Hasil pencarian cepat"></div>
+        </form>
         <div class="theme-pills lib-theme-pills" role="group" aria-label="Tema Warna">
           <button type="button" class="theme-dot theme-dot-paper active" data-theme="paper" title="Kertas Hangat" aria-label="Tema Kertas Hangat"></button>
           <button type="button" class="theme-dot theme-dot-sage" data-theme="sage" title="Hijau Daun" aria-label="Tema Hijau Daun"></button>
@@ -29,9 +42,16 @@
           <button type="button" class="theme-dot theme-dot-plum" data-theme="plum" title="Ungu Lembut" aria-label="Tema Ungu Lembut"></button>
           <button type="button" class="theme-dot theme-dot-dark" data-theme="dark" title="Mode Malam" aria-label="Tema Mode Malam"></button>
         </div>
+        <button id="openNewEntryBtn" class="btn btn-secondary" type="button">
+          <span>+ Judul/Video</span>
+        </button>
         <button id="openUploadBtn" class="btn btn-primary">
           <span>+ Upload PDF</span>
         </button>
+        <div class="server-controls" aria-label="Kontrol server">
+          <button id="restartServerBtn" class="btn btn-secondary btn-sm" type="button" title="Restart server untuk memuat ulang kode">↻ Restart</button>
+          <button id="shutdownServerBtn" class="btn btn-danger btn-sm" type="button" title="Matikan server dan kosongkan port">⏻ Matikan</button>
+        </div>
       </div>
     </header>
 
@@ -50,7 +70,12 @@
           <div class="upload-progress-bar" id="uploadProgressBar"></div>
           <span id="uploadProgressText">Mengunggah...</span>
         </div>
+        <label class="merge-option" id="mergeOptionLabel" for="mergeUploadCheckbox">
+          <input type="checkbox" id="mergeUploadCheckbox" />
+          <span>Gabungkan banyak PDF menjadi 1 buku (urutan sesuai urutan upload)</span>
+        </label>
       </section>
+      <input type="file" id="attachFileInput" accept="application/pdf,.pdf" multiple hidden />
 
       <!-- Stats & Filter Bar -->
       <section class="lib-stats" id="libStats">
@@ -87,6 +112,12 @@
 
       <!-- Bookshelf Grid -->
       <section id="booksGrid" class="books-grid" aria-live="polite"></section>
+
+      <!-- Load More / Pagination -->
+      <div id="loadMoreWrap" class="load-more-wrap hidden">
+        <span id="loadMoreInfo" class="load-more-info"></span>
+        <button type="button" id="loadMoreBtn" class="btn btn-secondary">Muat lebih banyak</button>
+      </div>
 
       <!-- Empty State -->
       <div id="emptyState" class="empty-state hidden">
@@ -137,6 +168,8 @@
       </div>
 
       <div class="toolbar-right">
+        <span id="readerClock" class="reader-clock" title="Jam digital (saat Mode Fokus, tahan tombol T untuk menampilkan jam)">00:00:00</span>
+
         <!-- Color Theme -->
         <div class="theme-pills" role="group" aria-label="Tema Warna">
           <button type="button" class="theme-dot theme-dot-paper active" data-theme="paper" title="Kertas Hangat" aria-label="Tema Kertas Hangat"></button>
@@ -146,7 +179,11 @@
           <button type="button" class="theme-dot theme-dot-dark" data-theme="dark" title="Mode Malam" aria-label="Tema Mode Malam"></button>
         </div>
 
-        <!-- Bookmark Toggle -->
+        <!-- Parts / Bookmark Toggle -->
+        <button id="openPartsBtn" class="btn-tool" title="Daftar Part PDF">
+          <span>📄</span> <span class="hide-lg">Part</span>
+          <span id="partCountBadge" class="mini-badge">1</span>
+        </button>
         <button id="toggleBookmarkBtn" class="btn-tool" title="Tandai Halaman Ini (B)">
           <span>🔖</span> <span class="hide-md">Tandai</span>
         </button>
@@ -163,6 +200,8 @@
 
     <!-- Main Book Stage -->
     <div id="readerStage" class="reader-stage">
+      <div id="focusClockOverlay" class="focus-clock-overlay hidden" aria-hidden="true">00:00:00</div>
+
       <!-- Floating Prev/Next Navigation -->
       <button id="prevPageBtn" class="nav-arrow nav-prev" title="Halaman Sebelumnya (←)">‹</button>
 
@@ -246,6 +285,19 @@
         <ul id="bookmarksList" class="bookmarks-list"></ul>
       </div>
     </aside>
+
+    <!-- Parts Drawer -->
+    <aside id="partsDrawer" class="bookmarks-drawer hidden" aria-label="Daftar Part PDF">
+      <div class="drawer-header">
+        <h3>📄 Part PDF (urutan upload)</h3>
+        <button id="closePartsBtn" class="btn-tool-icon" title="Tutup">✕</button>
+      </div>
+      <div class="drawer-body">
+        <p class="drawer-hint">Halaman seluruh part digabung berurutan menjadi satu buku. Tambah part baru akan ditempatkan di urutan paling akhir.</p>
+        <button id="addPartBtn" class="btn btn-primary btn-sm" type="button">+ Tambah Part PDF</button>
+        <ul id="partsList" class="parts-list"></ul>
+      </div>
+    </aside>
   </div>
 
   <!-- Delete Confirmation Modal -->
@@ -291,6 +343,22 @@
     </div>
   </div>
 
+  <!-- New Entry Modal (tanpa PDF) -->
+  <div id="newEntryModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="newEntryModalTitle">
+    <div class="modal-card">
+      <h3 id="newEntryModalTitle">Tambah Judul / Video</h3>
+      <p>Buat entri buku tanpa PDF. File PDF bisa diunggah menyusul dari rak.</p>
+      <form id="newEntryForm">
+        <input type="text" id="newEntryTitleInput" class="modal-input" maxlength="255" required autocomplete="off" placeholder="Judul buku" aria-label="Judul buku" />
+        <input type="url" id="newEntryVideoInput" class="modal-input" maxlength="1000" autocomplete="off" placeholder="Tautan video (opsional, https://...)" aria-label="Tautan video opsional" />
+        <div class="modal-actions">
+          <button type="button" id="cancelNewEntryBtn" class="btn btn-secondary">Batal</button>
+          <button type="submit" id="confirmNewEntryBtn" class="btn btn-primary">Simpan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Video Link Modal -->
   <div id="videoModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="videoModalTitle">
     <div class="modal-card">
@@ -303,6 +371,16 @@
           <button type="submit" id="confirmVideoBtn" class="btn btn-primary">Simpan Tautan</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Server Offline Screen (setelah shutdown / saat restart) -->
+  <div id="serverOffline" class="server-offline hidden" role="status" aria-live="polite">
+    <div class="server-offline-card">
+      <div class="server-offline-icon">⏻</div>
+      <h2 id="serverOfflineTitle">Server dimatikan</h2>
+      <p id="serverOfflineDesc">Port telah dikosongkan. Jalankan <code>npm start</code> atau klik tombol di bawah jika server sudah dinyalakan kembali.</p>
+      <button id="reconnectServerBtn" type="button" class="btn btn-primary">Coba sambungkan ulang</button>
     </div>
   </div>
 

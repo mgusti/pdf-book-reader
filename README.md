@@ -10,7 +10,15 @@ Aplikasi web sederhana untuk membaca file PDF dengan pengalaman seperti membuka 
 ## ✨ Fitur
 
 - **Upload PDF** lewat drag & drop atau pilih file (hingga 150 MB).
-- **Rak buku** dengan pencarian judul dan thumbnail sampul otomatis.
+- **Beberapa PDF dalam 1 buku (multi-part)**:
+  - Centang **"Gabungkan banyak PDF menjadi 1 buku"** di area upload untuk membuat satu buku dari beberapa PDF sekaligus; **urutan part mengikuti urutan upload**.
+  - Tambah part kapan saja dari kartu buku (tombol **＋📄**) atau dari panel **📄 Part** di pembaca; part baru selalu masuk di urutan paling akhir.
+  - Seluruh halaman part dibaca **berkesinambungan** (penanda baca, slider, dan bookmark memakai nomor halaman gabungan). Urutan part bisa diubah (▲/▼) atau part dihapus dari panel Part; bookmark otomatis disesuaikan.
+- **Tambah entri tanpa PDF**: bisa simpan **judul + tautan video** dulu, lalu **unggah PDF menyusul** dari kartu buku (tombol "Upload PDF" / klik sampul entri). Bisa juga langsung memilih beberapa PDF sekaligus untuk dijadikan part berurutan.
+- **Rak buku & pencarian cepat**:
+  - Kolom pencarian judul dilengkapi tombol **Cari**, tombol bersihkan (**✕**), serta **dropdown hasil pencarian cepat** (klik langsung membuka buku atau melampirkan PDF).
+  - Pintasan keyboard **`/`** atau **`Ctrl+K`** di rak buku untuk langsung fokus ke pencarian.
+- **Muat bertahap (Load more) & hemat memori**: rak hanya merender **15 buku** per batch (grid 3×5) dengan tombol **Muat lebih banyak**; thumbnail sampul dimuat secara *lazy* saat mendekati viewport (`IntersectionObserver`) dan PDF.js menggunakan *byte-range request* (`disableAutoFetch`) agar tidak mengunduh seluruh file PDF sekaligus.
 - **Filter & urutan rak buku**:
   - Urutkan: terakhir dibaca, **judul A–Z / Z–A** (urutan abjad Indonesia, angka alami), terbaru/terlama ditambahkan, progres tertinggi/terendah, halaman terbanyak, ukuran terbesar, penanda terbanyak.
   - Filter status: Semua, Belum dibaca, Sedang dibaca, Selesai, Ada penanda, **Video belum dipelajari**.
@@ -24,8 +32,12 @@ Aplikasi web sederhana untuk membaca file PDF dengan pengalaman seperti membuka 
 - **Zoom fleksibel**: fit layar, fit lebar, atau zoom manual.
 - **Penanda baca otomatis**: halaman terakhir tersimpan dan dibuka kembali saat buku dipilih. Bila progres sudah **100%**, tombol berubah menjadi **↺ Ulangi Baca** (gaya outline berbeda) dan membuka buku dari halaman 1.
 - **Bookmark halaman** dengan label opsional.
-- **5 tema warna dari keluarga berbeda**: Kertas Hangat (`paper`), Hijau Daun (`sage`), Biru Batu (`slate`), Ungu Lembut (`plum`), dan Mode Malam (`dark`). Pemilih tersedia di rak buku maupun toolbar pembaca; pilihan tersimpan di browser. Permukaan diredam (tidak putih menyilaukan) dengan kontras teks memenuhi WCAG AA; tema `sepia` lama digabung ke `paper`.
-- **Mode fokus** (sembunyikan header & footer saat membaca).
+- **5 tema warna dari keluarga berbeda**: Kertas Hangat (`paper`), Hijau Daun (`sage`), Biru Batu (`slate`), Ungu Lembut (`plum`), dan Mode Malam (`dark`). Pemilih tersedia di rak buku maupun toolbar pembaca; pilihan tersimpan di browser (diterapkan sebelum halaman dirender agar tidak berkedip). Seluruh permukaan UI mengikuti tema secara konsisten hingga bagian bawah halaman saat di-scroll, sementara **thumbnail sampul dan isi halaman buku saat dibaca tetap menampilkan warna asli PDF** (tidak terpengaruh filter tema). Permukaan diredam (tidak putih menyilaukan) dengan kontras teks memenuhi WCAG AA; tema `sepia` lama digabung ke `paper`.
+- **Kontrol server dari UI**: tombol **↻ Restart** (mematikan listener, mengosongkan port, lalu menjalankan ulang `server.js` otomatis dan memuat ulang halaman) dan **⏻ Matikan** (menutup server & membebaskan port; tersedia layar "Coba sambungkan ulang" saat server dinyalakan lagi). Ditujukan untuk pemakaian lokal — jika diekspos ke internet, batasi atau hapus endpoint `/api/server/*`.
+- **Mode fokus, jam digital & kursor otomatis**:
+  - **Mode fokus (`Z`)**: menyembunyikan header & footer saat membaca.
+  - **Jam digital**: tampil kecil dan jelas di toolbar pembaca; saat berada di Mode Fokus (`Z`) atau layar penuh (`F`), **tahan tombol `T`** untuk memunculkan jam digital mengambang sementara (otomatis hilang saat tombol `T` dilepas).
+  - **Sembunyikan kursor otomatis**: kursor disembunyikan setelah 3 detik tidak bergerak saat membaca agar lebih fokus, dan muncul kembali saat mouse digerakkan.
 - **Penyimpanan MySQL**: mendukung database lokal maupun remote, dengan **migrasi kolom otomatis** saat server dijalankan.
 - **Penyimpanan file fleksibel**: upload ke **WebDAV NAS via HTTPS** (default), folder lokal / drive yang di-mount, atau S3-compatible storage.
 
@@ -108,7 +120,7 @@ DB_SSL=false
 
 ### 4. Siapkan database
 
-Aplikasi akan **membuat tabel otomatis** saat dijalankan (`books` dan `bookmarks`) jika database sudah ada dan user punya izin. Untuk database yang sudah ada, `ensureSchema()` di `db.js` juga **menambahkan kolom baru otomatis** (`video_url`, `video_studied_at`) tanpa perlu migrate manual.
+Aplikasi akan **membuat tabel otomatis** saat dijalankan (`books`, `book_parts`, dan `bookmarks`) jika database sudah ada dan user punya izin. Untuk database yang sudah ada, `ensureSchema()` di `db.js` **menambahkan kolom baru otomatis** (`video_url`, `video_studied_at`), melonggarkan `filename`/`original_name`, membuat tabel `book_parts`, serta **memindahkan PDF lama ke `book_parts`** tanpa perlu migrate manual.
 
 Minimal, buat databasenya dulu:
 
@@ -132,7 +144,7 @@ Karena sekarang storage aktif `webdav`, file PDF yang **sebelumnya tersimpan di 
 npm run migrate:webdav
 ```
 
-Skrip ini membaca daftar file dari tabel `books` + folder `./uploads`, lalu meng-upload setiap PDF ke `WEBDAV_URL` (melewati yang sudah ada). Tambahkan `-- --force` untuk menimpa yang sudah ada.
+Skrip ini membaca daftar file dari tabel `books` + `book_parts` + folder `./uploads`, lalu meng-upload setiap PDF ke `WEBDAV_URL` (melewati yang sudah ada). Tambahkan `-- --force` untuk menimpa yang sudah ada.
 
 > File di `./uploads` sengaja **tidak dihapus** sebagai backup. Hapus manual setelah memastikan semua buku bisa dibuka dari aplikasi.
 
@@ -239,22 +251,30 @@ Jika suatu saat butuh object storage (MinIO di mesin lain, Cloudflare R2, Backbl
 
 | Method | Endpoint | Deskripsi |
 |---|---|---|
-| `GET` | `/api/books` | List buku + jumlah bookmark |
-| `GET` | `/api/books/:id` | Detail buku + bookmark |
-| `POST` | `/api/books/upload` | Upload PDF (`multipart/form-data`, field: `pdf`) |
+| `GET` | `/api/books` | List buku + jumlah bookmark & part |
+| `GET` | `/api/books/:id` | Detail buku + daftar part berurutan + bookmark |
+| `POST` | `/api/books` | Buat entri buku tanpa PDF (judul + `video_url` opsional) |
+| `POST` | `/api/books/upload` | Upload buku baru dengan PDF pertama (`multipart/form-data`, field: `pdf`, `total_pages` opsional) |
+| `POST` | `/api/books/:id/parts` | Tambah PDF sebagai part berikutnya (urutan upload); alias: `POST /api/books/:id/file` |
+| `PUT` | `/api/books/:id/parts/order` | Ubah urutan part (`{ part_ids: [...] }`), bookmark ikut dipetakan ulang |
+| `DELETE` | `/api/books/:id/parts/:partId` | Hapus satu part + file PDF-nya |
 | `PATCH` | `/api/books/:id/progress` | Simpan progres baca & preferensi tampilan |
 | `PATCH` | `/api/books/:id/title` | Ubah judul buku |
 | `PATCH` | `/api/books/:id/video` | Simpan/hapus tautan video opsional (`video_url`) |
 | `PATCH` | `/api/books/:id/video/studied` | Tandai tautan video sudah/belum dipelajari (`studied`) |
-| `DELETE` | `/api/books/:id` | Hapus buku + file PDF |
+| `DELETE` | `/api/books/:id` | Hapus buku + seluruh file part |
+| `GET` | `/api/health` | Cek status server |
+| `POST` | `/api/server/restart` | Tutup port lalu jalankan ulang proses server |
+| `POST` | `/api/server/shutdown` | Matikan server dan kosongkan port |
 | `GET` | `/api/books/:id/bookmarks` | List bookmark buku |
 | `POST` | `/api/books/:id/bookmarks` | Tambah/update bookmark halaman |
 | `DELETE` | `/api/books/:id/bookmarks/:bookmarkId` | Hapus bookmark |
 
 ## 🗃️ Skema Data (Ringkas)
 
-- `books`: metadata file PDF, judul, progres baca (`last_page`), mode tampilan, zoom, waktu terakhir dibaca, serta tautan video opsional (`video_url`) dan waktu penandaan sudah dipelajari (`video_studied_at`).
-- `bookmarks`: penanda halaman per buku (unik per `book_id + page_number`).
+- `books`: ringkasan buku (judul, progres baca global `last_page`/`total_pages`, mode tampilan, zoom, waktu terakhir dibaca, `filename` = part pertama, ukuran & halaman gabungan, serta tautan video opsional `video_url` + `video_studied_at`). Kolom `filename`/`original_name` boleh kosong untuk entri "judul/video dulu, PDF menyusul".
+- `book_parts`: daftar file PDF per buku dengan `sort_order` sesuai urutan upload (sumber kebenaran part).
+- `bookmarks`: penanda halaman per buku memakai **nomor halaman gabungan** (unik per `book_id + page_number`).
 
 Detail skema ada di [`schema.sql`](./schema.sql).
 
@@ -270,8 +290,9 @@ Shortcut berikut aktif saat **halaman pembaca terbuka** (tidak aktif ketika kurs
 | `-` | Perkecil zoom |
 | `B` | Tambah / lepas penanda (bookmark) halaman saat ini |
 | `Z` | Buka/tutup mode fokus (sembunyikan header & footer) |
+| `T` (tahan) | Tampilkan jam digital sementara saat mode fokus (`Z`) atau layar penuh (`F`); hilang saat dilepas |
 | `F` | Buka/tutup layar penuh (fullscreen) |
-| `Esc` | Tutup panel penanda → keluar dari mode fokus → kembali ke rak buku (berurutan) |
+| `Esc` | Tutup panel penanda / part → keluar dari mode fokus → kembali ke rak buku (berurutan) |
 
 Kontrol tambahan di pembaca:
 - Klik panah kiri/kanan atau sisi halaman (mode landscape) untuk pindah halaman.

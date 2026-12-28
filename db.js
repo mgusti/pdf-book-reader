@@ -82,8 +82,8 @@ async function ensureSchema() {
       CREATE TABLE IF NOT EXISTS books (
         id INT AUTO_INCREMENT PRIMARY KEY,
         title VARCHAR(255) NOT NULL,
-        filename VARCHAR(255) NOT NULL UNIQUE,
-        original_name VARCHAR(255) NOT NULL,
+        filename VARCHAR(255) NULL DEFAULT NULL,
+        original_name VARCHAR(255) NULL DEFAULT NULL,
         file_size BIGINT NOT NULL DEFAULT 0,
         total_pages INT NOT NULL DEFAULT 0,
         last_page INT NOT NULL DEFAULT 1,
@@ -94,6 +94,23 @@ async function ensureSchema() {
         video_studied_at TIMESTAMP NULL DEFAULT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         last_read_at TIMESTAMP NULL DEFAULT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS book_parts (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        book_id INT NOT NULL,
+        filename VARCHAR(255) NOT NULL UNIQUE,
+        original_name VARCHAR(255) NOT NULL,
+        file_size BIGINT NOT NULL DEFAULT 0,
+        total_pages INT NOT NULL DEFAULT 0,
+        sort_order INT NOT NULL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT fk_book_parts_book
+          FOREIGN KEY (book_id) REFERENCES books(id)
+          ON DELETE CASCADE,
+        KEY idx_book_parts_book_order (book_id, sort_order, id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
@@ -110,6 +127,56 @@ async function ensureSchema() {
     }
     if (!existingVideoColumns.has('video_studied_at')) {
       await conn.query('ALTER TABLE books ADD COLUMN video_studied_at TIMESTAMP NULL DEFAULT NULL');
+    }
+
+    // Migrasi: izinkan entri buku tanpa file PDF (judul/video dulu, PDF menyusul).
+    const [fileColumns] = await conn.query(`
+      SELECT COLUMN_NAME, IS_NULLABLE
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'books'
+        AND COLUMN_NAME IN ('filename', 'original_name')
+    `);
+    const nullable = Object.fromEntries(fileColumns.map((row) => [row.COLUMN_NAME, row.IS_NULLABLE]));
+    if (nullable.filename === 'NO') {
+      await conn.query('ALTER TABLE books MODIFY COLUMN filename VARCHAR(255) NULL DEFAULT NULL');
+    }
+    if (nullable.original_name === 'NO') {
+      await conn.query('ALTER TABLE books MODIFY COLUMN original_name VARCHAR(255) NULL DEFAULT NULL');
+    }
+    // Lepas UNIQUE lama pada books.filename agar tiap part di book_parts menjadi sumber kebenaran.
+    const [uniqueIndexes] = await conn.query(
+      "SHOW INDEX FROM books WHERE Key_name = 'filename' AND Non_unique = 0"
+    );
+    if (uniqueIndexes.length > 0) {
+      await conn.query('ALTER TABLE books DROP INDEX filename');
+    }
+
+    // Migrasi: pindahkan PDF existing ke book_parts (urutan upload = sort_order).
+    const [legacyBooks] = await conn.query(
+      "SELECT id, filename, original_name, file_size, total_pages FROM books WHERE filename IS NOT NULL AND filename <> ''"
+    );
+    for (const b of legacyBooks) {
+      const [[alreadyMigrated]] = await conn.query(
+        'SELECT id FROM book_parts WHERE filename = ?',
+        [b.filename]
+      );
+      if (alreadyMigrated) continue;
+      const [[maxRow]] = await conn.query(
+        'SELECT COALESCE(MAX(sort_order), -1) AS maxOrder FROM book_parts WHERE book_id = ?',
+        [b.id]
+      );
+      await conn.query(
+        `INSERT INTO book_parts (book_id, filename, original_name, file_size, total_pages, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          b.id,
+          b.filename,
+          b.original_name || b.filename,
+          b.file_size || 0,
+          b.total_pages || 0,
+          (maxRow?.maxOrder ?? -1) + 1
+        ]
+      );
     }
 
     await conn.query(`

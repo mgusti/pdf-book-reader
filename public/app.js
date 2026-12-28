@@ -8,9 +8,41 @@ const VALID_SORT_OPTIONS = [
   'progress-desc', 'progress-asc', 'pages-desc', 'size-desc', 'bookmarks-desc'
 ];
 const VALID_STATUS_FILTERS = ['all', 'unread', 'reading', 'finished', 'bookmarked', 'video-pending'];
+const BOOKS_PAGE_SIZE = 15;
+const CURSOR_IDLE_MS = 3000;
+let cursorIdleTimer = null;
+let readerClockTimer = null;
+
+function formatDigitalClock(now = new Date()) {
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+function updateReaderClocks() {
+  const text = formatDigitalClock();
+  if (el.readerClock) el.readerClock.textContent = text;
+  if (el.focusClockOverlay) el.focusClockOverlay.textContent = text;
+}
+
+function startReaderClock() {
+  updateReaderClocks();
+  if (readerClockTimer) return;
+  readerClockTimer = setInterval(updateReaderClocks, 1000);
+}
+
+function stopReaderClock() {
+  if (readerClockTimer) {
+    clearInterval(readerClockTimer);
+    readerClockTimer = null;
+  }
+  if (el.focusClockOverlay) el.focusClockOverlay.classList.add('hidden');
+}
 
 const state = {
   books: [],
+  visibleLimit: BOOKS_PAGE_SIZE,
   searchQuery: '',
   sortBy: localStorage.getItem('pdf_reader_sort') || 'recent',
   statusFilter: localStorage.getItem('pdf_reader_status_filter') || 'all',
@@ -18,10 +50,12 @@ const state = {
   pendingDeleteId: null,
   renamingBook: null,
   videoBook: null,
+  pendingAttachBookId: null,
+  pendingAttachFromReader: false,
 
   // Active reader state
   currentBook: null,
-  pdfDoc: null,
+  parts: [], // part PDF yang sudah dimuat, berurutan sesuai urutan upload
   currentPage: 1,
   totalPages: 1,
   viewMode: 'landscape', // 'portrait' | 'landscape'
@@ -35,6 +69,8 @@ const state = {
   isFocusMode: false,
   saveTimer: null,
   coverCache: new Map(), // bookId -> dataURL
+  coverQueue: [],
+  coverActive: 0,
   renderTaskLeft: null,
   renderTaskRight: null
 };
@@ -43,11 +79,25 @@ const state = {
 const el = {
   libraryView: document.getElementById('libraryView'),
   readerView: document.getElementById('readerView'),
+  searchForm: document.getElementById('searchForm'),
   searchInput: document.getElementById('searchInput'),
+  clearSearchBtn: document.getElementById('clearSearchBtn'),
+  searchBtn: document.getElementById('searchBtn'),
+  quickSearchDropdown: document.getElementById('quickSearchDropdown'),
+  openNewEntryBtn: document.getElementById('openNewEntryBtn'),
   openUploadBtn: document.getElementById('openUploadBtn'),
+  restartServerBtn: document.getElementById('restartServerBtn'),
+  shutdownServerBtn: document.getElementById('shutdownServerBtn'),
+  serverOffline: document.getElementById('serverOffline'),
+  serverOfflineTitle: document.getElementById('serverOfflineTitle'),
+  serverOfflineDesc: document.getElementById('serverOfflineDesc'),
+  reconnectServerBtn: document.getElementById('reconnectServerBtn'),
   emptyUploadBtn: document.getElementById('emptyUploadBtn'),
   dropZone: document.getElementById('dropZone'),
   fileInput: document.getElementById('fileInput'),
+  mergeUploadCheckbox: document.getElementById('mergeUploadCheckbox'),
+  mergeOptionLabel: document.getElementById('mergeOptionLabel'),
+  attachFileInput: document.getElementById('attachFileInput'),
   uploadProgressWrap: document.getElementById('uploadProgressWrap'),
   uploadProgressBar: document.getElementById('uploadProgressBar'),
   uploadProgressText: document.getElementById('uploadProgressText'),
@@ -56,6 +106,9 @@ const el = {
   statusFilters: document.getElementById('statusFilters'),
   letterFilter: document.getElementById('letterFilter'),
   booksGrid: document.getElementById('booksGrid'),
+  loadMoreWrap: document.getElementById('loadMoreWrap'),
+  loadMoreInfo: document.getElementById('loadMoreInfo'),
+  loadMoreBtn: document.getElementById('loadMoreBtn'),
   emptyState: document.getElementById('emptyState'),
 
   // Reader
@@ -72,8 +125,16 @@ const el = {
   toggleBookmarkBtn: document.getElementById('toggleBookmarkBtn'),
   openBookmarksBtn: document.getElementById('openBookmarksBtn'),
   bookmarkCountBadge: document.getElementById('bookmarkCountBadge'),
+  openPartsBtn: document.getElementById('openPartsBtn'),
+  partCountBadge: document.getElementById('partCountBadge'),
+  closePartsBtn: document.getElementById('closePartsBtn'),
+  addPartBtn: document.getElementById('addPartBtn'),
+  partsDrawer: document.getElementById('partsDrawer'),
+  partsList: document.getElementById('partsList'),
   focusModeBtn: document.getElementById('focusModeBtn'),
   fullscreenBtn: document.getElementById('fullscreenBtn'),
+  readerClock: document.getElementById('readerClock'),
+  focusClockOverlay: document.getElementById('focusClockOverlay'),
 
   readerStage: document.getElementById('readerStage'),
   bookFrame: document.getElementById('bookFrame'),
@@ -122,6 +183,12 @@ const el = {
   renameInput: document.getElementById('renameInput'),
   cancelRenameBtn: document.getElementById('cancelRenameBtn'),
   confirmRenameBtn: document.getElementById('confirmRenameBtn'),
+  newEntryModal: document.getElementById('newEntryModal'),
+  newEntryForm: document.getElementById('newEntryForm'),
+  newEntryTitleInput: document.getElementById('newEntryTitleInput'),
+  newEntryVideoInput: document.getElementById('newEntryVideoInput'),
+  cancelNewEntryBtn: document.getElementById('cancelNewEntryBtn'),
+  confirmNewEntryBtn: document.getElementById('confirmNewEntryBtn'),
   videoModal: document.getElementById('videoModal'),
   videoForm: document.getElementById('videoForm'),
   videoUrlInput: document.getElementById('videoUrlInput'),
@@ -183,7 +250,10 @@ function applyTheme(theme) {
   const activeTheme = AVAILABLE_THEMES.includes(theme) ? theme : 'paper';
   state.theme = activeTheme;
   localStorage.setItem('pdf_reader_theme', activeTheme);
-  document.body.classList.remove(...AVAILABLE_THEMES.map((name) => `theme-${name}`));
+  const themeClasses = AVAILABLE_THEMES.map((name) => `theme-${name}`);
+  document.documentElement.classList.remove(...themeClasses);
+  document.documentElement.classList.add(`theme-${activeTheme}`);
+  document.body.classList.remove(...themeClasses);
   document.body.classList.add(`theme-${activeTheme}`);
   document.querySelectorAll('.theme-dot').forEach((dot) => {
     const active = dot.dataset.theme === activeTheme;
@@ -308,12 +378,84 @@ function updateFilterControlsUI() {
   });
 }
 
+function resetLibraryPagination() {
+  state.visibleLimit = BOOKS_PAGE_SIZE;
+}
+
+function updateLoadMoreUI(shown, total) {
+  if (shown >= total) {
+    el.loadMoreWrap.classList.add('hidden');
+    return;
+  }
+  el.loadMoreWrap.classList.remove('hidden');
+  el.loadMoreInfo.textContent = `Menampilkan ${shown} dari ${total} buku`;
+  el.loadMoreBtn.textContent = `Muat lebih banyak (+${Math.min(BOOKS_PAGE_SIZE, total - shown)})`;
+}
+
+function hideQuickSearchDropdown() {
+  if (el.quickSearchDropdown) el.quickSearchDropdown.classList.add('hidden');
+}
+
+function updateSearchControlsUI() {
+  if (!el.clearSearchBtn) return;
+  el.clearSearchBtn.classList.toggle('hidden', !el.searchInput.value.trim());
+}
+
+function renderQuickSearchDropdown() {
+  if (!el.quickSearchDropdown) return;
+  const q = el.searchInput.value.trim().toLowerCase();
+  if (!q) {
+    hideQuickSearchDropdown();
+    return;
+  }
+
+  const matches = state.books
+    .filter((book) => String(book.title || '').toLowerCase().includes(q))
+    .slice(0, 8);
+
+  if (matches.length === 0) {
+    el.quickSearchDropdown.innerHTML = '<div class="quick-search-empty">Judul buku tidak ditemukan.</div>';
+    el.quickSearchDropdown.classList.remove('hidden');
+    return;
+  }
+
+  el.quickSearchDropdown.innerHTML = '';
+  for (const book of matches) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'quick-search-item';
+    item.setAttribute('role', 'option');
+    const hasPdf = Boolean(book.filename);
+    const total = Number(book.total_pages) || 0;
+    const last = Number(book.last_page) || 1;
+    const meta = !hasPdf
+      ? 'Belum ada PDF'
+      : total > 0
+        ? `Hal. ${last}/${total}`
+        : 'PDF';
+    item.innerHTML = `
+      <span class="quick-search-title">${escapeHtml(book.title)}</span>
+      <span class="quick-search-meta">${meta}</span>
+    `;
+    item.addEventListener('click', () => {
+      hideQuickSearchDropdown();
+      if (hasPdf) openBookReader(book.id);
+      else promptAttachPdf(book);
+    });
+    el.quickSearchDropdown.appendChild(item);
+  }
+  el.quickSearchDropdown.classList.remove('hidden');
+}
+
 function resetLibraryFilters() {
   state.searchQuery = '';
   state.statusFilter = 'all';
   state.letterFilter = 'all';
   el.searchInput.value = '';
+  updateSearchControlsUI();
+  hideQuickSearchDropdown();
   localStorage.setItem('pdf_reader_status_filter', state.statusFilter);
+  resetLibraryPagination();
   renderBookshelf();
 }
 
@@ -333,6 +475,7 @@ function renderBookshelf() {
 
   if (state.books.length === 0) {
     el.booksGrid.innerHTML = '';
+    el.loadMoreWrap.classList.add('hidden');
     el.emptyState.classList.remove('hidden');
     return;
   }
@@ -346,110 +489,201 @@ function renderBookshelf() {
         <button type="button" id="resetFiltersBtn" class="btn btn-secondary btn-sm">Reset filter</button>
       </div>
     `;
+    el.loadMoreWrap.classList.add('hidden');
     document.getElementById('resetFiltersBtn').addEventListener('click', resetLibraryFilters);
     return;
   }
 
+  const visible = filtered.slice(0, state.visibleLimit);
   el.booksGrid.innerHTML = '';
-  for (const book of filtered) {
-    const total = book.total_pages || 0;
-    const last = book.last_page || 1;
-    const pct = getBookPercent(book);
-    const hasRead = Boolean(book.last_read_at);
-    const isFinished = total > 0 && last >= total && pct >= 100;
-    const readLabel = isFinished
+  appendBookCards(visible);
+  updateLoadMoreUI(visible.length, filtered.length);
+}
+
+function loadMoreBooks() {
+  const filtered = getVisibleBooks();
+  if (state.visibleLimit >= filtered.length) return;
+  const previousLimit = state.visibleLimit;
+  state.visibleLimit += BOOKS_PAGE_SIZE;
+  const visible = filtered.slice(0, state.visibleLimit);
+  appendBookCards(filtered.slice(previousLimit, visible.length));
+  updateLoadMoreUI(visible.length, filtered.length);
+}
+
+let coverObserver = null;
+const observedCoverCards = new WeakMap();
+
+function getCoverObserver() {
+  if (coverObserver || typeof IntersectionObserver === 'undefined') return coverObserver;
+  coverObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const book = observedCoverCards.get(entry.target);
+        coverObserver.unobserve(entry.target);
+        if (book) enqueueBookCover(book);
+      }
+    },
+    { rootMargin: '250px 0px' }
+  );
+  return coverObserver;
+}
+
+function appendBookCards(books) {
+  // Buang antrean sampul untuk kartu yang sudah tidak tampil (mis. setelah ganti filter).
+  state.coverQueue = state.coverQueue.filter((b) => document.getElementById(`cover-slot-${b.id}`));
+  const observer = getCoverObserver();
+  const fragment = document.createDocumentFragment();
+  const cards = [];
+  for (const book of books) {
+    const card = createBookCard(book);
+    fragment.appendChild(card);
+    cards.push({ card, book });
+  }
+  el.booksGrid.appendChild(fragment);
+  for (const { card, book } of cards) {
+    if (!book.filename) continue;
+    if (state.coverCache.has(book.id)) {
+      const slot = card.querySelector(`#cover-slot-${book.id}`);
+      if (slot) {
+        slot.innerHTML = `<img src="${state.coverCache.get(book.id)}" alt="Sampul ${escapeHtml(book.title)}" style="width:100%;height:100%;object-fit:cover;" />`;
+      }
+      continue;
+    }
+    if (observer) {
+      observedCoverCards.set(card, book);
+      observer.observe(card);
+    } else {
+      enqueueBookCover(book);
+    }
+  }
+}
+
+function createBookCard(book) {
+  const total = book.total_pages || 0;
+  const last = book.last_page || 1;
+  const pct = getBookPercent(book);
+  const hasRead = Boolean(book.last_read_at);
+  const hasPdf = Boolean(book.filename);
+  const partCount = Number(book.part_count) || (hasPdf ? 1 : 0);
+  const isFinished = hasPdf && total > 0 && last >= total && pct >= 100;
+  const readLabel = !hasPdf
+    ? 'Upload PDF'
+    : isFinished
       ? '↺ Ulangi Baca'
       : hasRead && last > 1
         ? `Lanjutkan (Hal. ${last})`
         : 'Baca Buku';
-    const readBtnClass = isFinished ? 'btn btn-finished btn-read' : 'btn btn-primary btn-read';
-    const readTitle = isFinished ? 'Selesai dibaca. Klik untuk membaca ulang dari awal.' : '';
-    const studiedVideo = Boolean(book.video_url && book.video_studied_at);
-    const videoHtml = book.video_url
-      ? `
-        <div class="book-video-row">
-          <a class="video-link" href="${escapeHtml(book.video_url)}" target="_blank" rel="noopener noreferrer" data-video-open="${book.id}" title="Buka tautan video di tab baru">
-            <span class="video-label"><span>▶</span> Video</span>
-            <span class="video-status${studiedVideo ? ' studied' : ''}">${studiedVideo ? 'Sudah dipelajari' : 'Belum dipelajari'}</span>
-          </a>
-          <button type="button" class="btn-video-toggle" data-video-toggle="${book.id}" title="${studiedVideo ? 'Tandai belum dipelajari' : 'Tandai sudah dipelajari'}">${studiedVideo ? '✓' : '○'}</button>
-          <button type="button" class="btn-video-icon" data-video-edit="${book.id}" title="Ubah tautan video">✎</button>
-        </div>
-      `
-      : `<button type="button" class="btn-video-add" data-video-edit="${book.id}">+ Tambah tautan video</button>`;
-
-    const card = document.createElement('article');
-    card.className = 'book-card';
-
-    card.innerHTML = `
-      <div class="book-cover-wrap" data-open="${book.id}">
-        <div class="book-cover-3d" id="cover-slot-${book.id}">
-          <span class="cover-placeholder">📖</span>
-        </div>
-        ${book.bookmark_count > 0 ? `<span class="cover-bookmark-badge">🔖 ${book.bookmark_count}</span>` : ''}
+  const readBtnClass = !hasPdf
+    ? 'btn btn-primary btn-read'
+    : isFinished
+      ? 'btn btn-finished btn-read'
+      : 'btn btn-primary btn-read';
+  const readTitle = !hasPdf
+    ? 'PDF belum diunggah. Klik untuk memilih 1 atau banyak file PDF sebagai part buku.'
+    : isFinished
+      ? 'Selesai dibaca. Klik untuk membaca ulang dari awal.'
+      : '';
+  const studiedVideo = Boolean(book.video_url && book.video_studied_at);
+  const videoHtml = book.video_url
+    ? `
+      <div class="book-video-row">
+        <a class="video-link" href="${escapeHtml(book.video_url)}" target="_blank" rel="noopener noreferrer" data-video-open="${book.id}" title="Buka tautan video di tab baru">
+          <span class="video-label"><span>▶</span> Video</span>
+          <span class="video-status${studiedVideo ? ' studied' : ''}">${studiedVideo ? 'Sudah dipelajari' : 'Belum dipelajari'}</span>
+        </a>
+        <button type="button" class="btn-video-toggle" data-video-toggle="${book.id}" title="${studiedVideo ? 'Tandai belum dipelajari' : 'Tandai sudah dipelajari'}">${studiedVideo ? '✓' : '○'}</button>
+        <button type="button" class="btn-video-icon" data-video-edit="${book.id}" title="Ubah tautan video">✎</button>
       </div>
-      <div class="book-info">
-        <div class="book-title" title="${escapeHtml(book.title)}" data-open="${book.id}">${escapeHtml(book.title)}</div>
-        <div class="book-meta">${formatBytes(book.file_size)} • ${total > 0 ? `${total} halaman` : 'PDF'}</div>
-        <div class="book-progress-box">
-          <div class="progress-track">
-            <div class="progress-fill" style="width: ${pct}%"></div>
-          </div>
-          <div class="progress-text">
-            <span>${total > 0 ? `Hal. ${last} / ${total}` : `Hal. ${last}`}</span>
-            <span>${pct}%</span>
-          </div>
-          <div class="book-meta">${formatRelativeDate(book.last_read_at)}</div>
-        </div>
-        ${videoHtml}
-        <div class="book-card-actions">
-          <button class="${readBtnClass}" data-open="${book.id}"${readTitle ? ` title="${readTitle}"` : ''}>
-            ${readLabel}
-          </button>
-          <button class="btn-rename-icon" data-rename="${book.id}" title="Ubah judul">✏️</button>
-          <button class="btn-delete-icon" data-delete="${book.id}" title="Hapus PDF">🗑️</button>
-        </div>
+    `
+    : `<button type="button" class="btn-video-add" data-video-edit="${book.id}">+ Tambah tautan video</button>`;
+
+  const card = document.createElement('article');
+  card.className = 'book-card';
+  if (!hasPdf) card.classList.add('book-card-no-pdf');
+
+  card.innerHTML = `
+    <div class="book-cover-wrap" ${hasPdf ? `data-open="${book.id}"` : `data-attach="${book.id}"`}>
+      <div class="book-cover-3d" id="cover-slot-${book.id}">
+        <span class="cover-placeholder">${hasPdf ? '📖' : '📝'}</span>
       </div>
-    `;
+      ${!hasPdf ? '<span class="cover-bookmark-badge cover-pending-badge">PDF belum ada</span>' : ''}
+      ${partCount > 1 ? `<span class="cover-bookmark-badge cover-parts-badge">📄 ${partCount} Part</span>` : ''}
+      ${book.bookmark_count > 0 ? `<span class="cover-bookmark-badge">🔖 ${book.bookmark_count}</span>` : ''}
+    </div>
+    <div class="book-info">
+      <div class="book-title" title="${escapeHtml(book.title)}" ${hasPdf ? `data-open="${book.id}"` : `data-attach="${book.id}"`}>${escapeHtml(book.title)}</div>
+      <div class="book-meta">${hasPdf ? `${formatBytes(book.file_size)} • ${total > 0 ? `${total} halaman` : 'PDF'}${partCount > 1 ? ` • ${partCount} part` : ''}` : 'Belum ada file PDF • bisa unggah 1 atau banyak part'}</div>
+      <div class="book-progress-box">
+        <div class="progress-track">
+          <div class="progress-fill" style="width: ${pct}%"></div>
+        </div>
+        <div class="progress-text">
+          <span>${total > 0 ? `Hal. ${last} / ${total}` : hasPdf ? `Hal. ${last}` : 'Menunggu PDF'}</span>
+          <span>${pct}%</span>
+        </div>
+        <div class="book-meta">${formatRelativeDate(book.last_read_at)}</div>
+      </div>
+      ${videoHtml}
+      <div class="book-card-actions">
+        ${hasPdf
+          ? `<button class="${readBtnClass}" data-open="${book.id}"${readTitle ? ` title="${readTitle}"` : ''}>${readLabel}</button>`
+          : `<button class="btn btn-primary btn-read" data-attach="${book.id}" title="${escapeHtml(readTitle)}">${readLabel}</button>`}
+        <button class="btn-part-icon" data-add-part="${book.id}" title="${hasPdf ? 'Tambah part PDF (urutan paling akhir)' : 'Tambah 1 atau banyak part PDF ke buku ini'}">＋📄</button>
+        <button class="btn-rename-icon" data-rename="${book.id}" title="Ubah judul">✏️</button>
+        <button class="btn-delete-icon" data-delete="${book.id}" title="Hapus entri">🗑️</button>
+      </div>
+    </div>
+  `;
 
-    card.querySelectorAll(`[data-open="${book.id}"]`).forEach((node) => {
-      node.addEventListener('click', () => openBookReader(book.id, { restart: isFinished }));
-    });
+  card.querySelectorAll(`[data-open="${book.id}"]`).forEach((node) => {
+    node.addEventListener('click', () => openBookReader(book.id, { restart: isFinished }));
+  });
 
-    card.querySelector(`[data-video-edit="${book.id}"]`).addEventListener('click', (e) => {
+  card.querySelectorAll(`[data-attach="${book.id}"]`).forEach((node) => {
+    node.addEventListener('click', (e) => {
       e.stopPropagation();
-      openVideoModal(book);
+      promptAttachPdf(book);
     });
+  });
 
-    const videoOpen = card.querySelector(`[data-video-open="${book.id}"]`);
-    if (videoOpen) {
-      videoOpen.addEventListener('click', () => {
-        if (!studiedVideo) saveVideoStudied(book, true);
-      });
-    }
+  card.querySelector(`[data-add-part="${book.id}"]`).addEventListener('click', (e) => {
+    e.stopPropagation();
+    promptAttachPdf(book);
+  });
 
-    const videoToggle = card.querySelector(`[data-video-toggle="${book.id}"]`);
-    if (videoToggle) {
-      videoToggle.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        saveVideoStudied(book, !studiedVideo);
-      });
-    }
+  card.querySelector(`[data-video-edit="${book.id}"]`).addEventListener('click', (e) => {
+    e.stopPropagation();
+    openVideoModal(book);
+  });
 
-    card.querySelector(`[data-rename="${book.id}"]`).addEventListener('click', (e) => {
-      e.stopPropagation();
-      openRenameModal(book);
+  const videoOpen = card.querySelector(`[data-video-open="${book.id}"]`);
+  if (videoOpen) {
+    videoOpen.addEventListener('click', () => {
+      if (!studiedVideo) saveVideoStudied(book, true);
     });
-
-    card.querySelector(`[data-delete="${book.id}"]`).addEventListener('click', (e) => {
-      e.stopPropagation();
-      confirmDeleteBook(book);
-    });
-
-    el.booksGrid.appendChild(card);
-    renderBookCover(book);
   }
+
+  const videoToggle = card.querySelector(`[data-video-toggle="${book.id}"]`);
+  if (videoToggle) {
+    videoToggle.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      saveVideoStudied(book, !studiedVideo);
+    });
+  }
+
+  card.querySelector(`[data-rename="${book.id}"]`).addEventListener('click', (e) => {
+    e.stopPropagation();
+    openRenameModal(book);
+  });
+
+  card.querySelector(`[data-delete="${book.id}"]`).addEventListener('click', (e) => {
+    e.stopPropagation();
+    confirmDeleteBook(book);
+  });
+
+  return card;
 }
 
 function escapeHtml(str) {
@@ -460,9 +694,28 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function enqueueBookCover(book) {
+  if (!book.filename || state.coverCache.has(book.id)) return;
+  if (state.coverQueue.some((b) => b.id === book.id)) return;
+  state.coverQueue.push(book);
+  processCoverQueue();
+}
+
+function processCoverQueue() {
+  while (state.coverActive < 4 && state.coverQueue.length > 0) {
+    const book = state.coverQueue.shift();
+    state.coverActive++;
+    renderBookCover(book).finally(() => {
+      state.coverActive--;
+      processCoverQueue();
+    });
+  }
+}
+
 async function renderBookCover(book) {
   const slot = document.getElementById(`cover-slot-${book.id}`);
   if (!slot) return;
+  if (!book.filename) return;
 
   if (state.coverCache.has(book.id)) {
     slot.innerHTML = `<img src="${state.coverCache.get(book.id)}" alt="Sampul ${escapeHtml(book.title)}" style="width:100%;height:100%;object-fit:cover;" />`;
@@ -473,7 +726,9 @@ async function renderBookCover(book) {
     const loadingTask = pdfjsLib.getDocument({
       url: `/uploads/${encodeURIComponent(book.filename)}`,
       cMapUrl: '/cmaps/',
-      cMapPacked: true
+      cMapPacked: true,
+      disableAutoFetch: true,
+      rangeChunkSize: 65536
     });
     const doc = await loadingTask.promise;
     const page = await doc.getPage(1);
@@ -497,7 +752,38 @@ async function renderBookCover(book) {
 }
 
 // ================= UPLOAD & DELETE =================
-function uploadSinglePdfFile(file, index, total) {
+function setUploadButtonsDisabled(disabled) {
+  el.openUploadBtn.disabled = disabled;
+  el.emptyUploadBtn.disabled = disabled;
+  if (el.openNewEntryBtn) el.openNewEntryBtn.disabled = disabled;
+  if (el.addPartBtn) el.addPartBtn.disabled = disabled;
+  if (el.restartServerBtn) el.restartServerBtn.disabled = disabled;
+  if (el.shutdownServerBtn) el.shutdownServerBtn.disabled = disabled;
+}
+
+function resetUploadUI() {
+  setActionLoading(null);
+  el.uploadProgressWrap.classList.add('hidden');
+  el.uploadProgressBar.style.width = '0%';
+  el.fileInput.value = '';
+  el.attachFileInput.value = '';
+  setUploadButtonsDisabled(false);
+}
+
+async function getPdfPageCount(file) {
+  try {
+    const buffer = await file.arrayBuffer();
+    const task = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+    const doc = await task.promise;
+    const count = doc.numPages;
+    await doc.destroy();
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
+function uploadPdfWithProgress(file, url, { index = 1, total = 1, extraFields = null } = {}) {
   return new Promise((resolve) => {
     if (!file) {
       resolve({ ok: false, skipped: true });
@@ -514,13 +800,18 @@ function uploadSinglePdfFile(file, index, total) {
     const labelPrefix = total > 1 ? `(${index}/${total}) ` : '';
     const formData = new FormData();
     formData.append('pdf', file);
+    if (extraFields) {
+      for (const [key, value] of Object.entries(extraFields)) {
+        formData.append(key, String(value));
+      }
+    }
 
     el.uploadProgressWrap.classList.remove('hidden');
     el.uploadProgressBar.style.width = '0%';
     el.uploadProgressText.textContent = `Mengunggah ${labelPrefix}${file.name}...`;
 
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/books/upload');
+    xhr.open('POST', url);
 
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) {
@@ -534,10 +825,7 @@ function uploadSinglePdfFile(file, index, total) {
       try {
         const data = JSON.parse(xhr.responseText);
         if (xhr.status >= 200 && xhr.status < 300) {
-          if (total === 1) {
-            showToast(`"${data.book.title}" berhasil ditambahkan!`);
-          }
-          resolve({ ok: true, title: data.book?.title || file.name });
+          resolve({ ok: true, data, file });
         } else {
           showToast(data.error || `Gagal mengunggah "${file.name}".`, true);
           resolve({ ok: false });
@@ -561,37 +849,57 @@ async function uploadPdfFiles(fileList) {
   const files = Array.from(fileList || []).filter(Boolean);
   if (files.length === 0) return;
 
+  const merge = Boolean(el.mergeUploadCheckbox?.checked) && files.length > 1;
   let success = 0;
   let failed = 0;
+  let mergedBookId = null;
+  let mergedTitle = '';
 
-  el.openUploadBtn.disabled = true;
-  el.emptyUploadBtn.disabled = true;
+  setUploadButtonsDisabled(true);
   setActionLoading(
     files.length > 1 ? `Mengunggah ${files.length} PDF...` : `Mengunggah ${files[0].name}...`,
-    'File sedang dikirim dan disimpan ke storage'
+    merge
+      ? 'Beberapa PDF digabung menjadi 1 buku sesuai urutan upload'
+      : 'File sedang dikirim dan disimpan ke storage'
   );
 
   try {
+    // Upload berurutan (await per file) agar urutan part persis mengikuti urutan upload.
     for (let i = 0; i < files.length; i++) {
-      const result = await uploadSinglePdfFile(files[i], i + 1, files.length);
-      if (result.ok) success++;
-      else if (!result.skipped) failed++;
+      const totalPages = await getPdfPageCount(files[i]);
+      const url = merge && mergedBookId ? `/api/books/${mergedBookId}/parts` : '/api/books/upload';
+      const result = await uploadPdfWithProgress(files[i], url, {
+        index: i + 1,
+        total: files.length,
+        extraFields: { total_pages: totalPages }
+      });
+
+      if (result.ok) {
+        success++;
+        if (merge && !mergedBookId) {
+          mergedBookId = result.data?.book?.id;
+          mergedTitle = result.data?.book?.title || '';
+        }
+        if (!merge && files.length === 1) {
+          showToast(`"${result.data?.book?.title || files[i].name}" berhasil ditambahkan!`);
+        }
+      } else if (!result.skipped) {
+        failed++;
+      }
     }
 
     if (success > 0) {
       setActionLoading('Menyimpan ke rak buku...', 'Memperbarui daftar buku');
       await loadBooks();
+      if (merge) {
+        showToast(`"${mergedTitle}" berhasil dibuat dengan ${success} part sesuai urutan upload.`);
+      }
     }
   } finally {
-    setActionLoading(null);
-    el.uploadProgressWrap.classList.add('hidden');
-    el.uploadProgressBar.style.width = '0%';
-    el.fileInput.value = '';
-    el.openUploadBtn.disabled = false;
-    el.emptyUploadBtn.disabled = false;
+    resetUploadUI();
   }
 
-  if (files.length > 1) {
+  if (files.length > 1 && !merge) {
     const parts = [`${success} berhasil`];
     if (failed > 0) parts.push(`${failed} gagal`);
     const skipped = files.length - success - failed;
@@ -693,6 +1001,105 @@ async function executeRename(e) {
   }
 }
 
+function openNewEntryModal() {
+  el.newEntryTitleInput.value = '';
+  el.newEntryVideoInput.value = '';
+  el.newEntryModal.classList.remove('hidden');
+  el.newEntryTitleInput.focus();
+}
+
+function closeNewEntryModal() {
+  el.newEntryModal.classList.add('hidden');
+}
+
+async function executeNewEntry(e) {
+  e.preventDefault();
+  const title = el.newEntryTitleInput.value.trim();
+  if (!title) {
+    showToast('Judul buku tidak boleh kosong.', true);
+    el.newEntryTitleInput.focus();
+    return;
+  }
+
+  const videoUrl = el.newEntryVideoInput.value.trim() || null;
+  if (videoUrl) {
+    try {
+      const parsed = new URL(videoUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error();
+    } catch {
+      showToast('Gunakan tautan video http:// atau https:// yang valid.', true);
+      el.newEntryVideoInput.focus();
+      return;
+    }
+  }
+
+  el.confirmNewEntryBtn.disabled = true;
+  try {
+    const res = await fetch('/api/books', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, video_url: videoUrl })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal menambah entri buku.');
+
+    closeNewEntryModal();
+    showToast(`"${data.book.title}" berhasil ditambahkan. PDF bisa diunggah menyusul.`);
+    await loadBooks();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    el.confirmNewEntryBtn.disabled = false;
+  }
+}
+
+function promptAttachPdf(book, { fromReader = false } = {}) {
+  state.pendingAttachBookId = book.id;
+  state.pendingAttachFromReader = fromReader;
+  el.attachFileInput.value = '';
+  el.attachFileInput.click();
+}
+
+async function uploadAttachPdf(fileList) {
+  const bookId = state.pendingAttachBookId;
+  const fromReader = state.pendingAttachFromReader;
+  state.pendingAttachBookId = null;
+  state.pendingAttachFromReader = false;
+
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (!files.length || !bookId) return;
+
+  setUploadButtonsDisabled(true);
+  setActionLoading(
+    `Mengunggah ${files.length} part PDF...`,
+    'Part baru ditambahkan di urutan paling akhir'
+  );
+
+  let success = 0;
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const totalPages = await getPdfPageCount(files[i]);
+      const result = await uploadPdfWithProgress(files[i], `/api/books/${bookId}/parts`, {
+        index: i + 1,
+        total: files.length,
+        extraFields: { total_pages: totalPages }
+      });
+      if (result.ok) success++;
+    }
+
+    if (success > 0) {
+      state.coverCache.delete(bookId);
+      showToast(`${success} part berhasil ditambahkan di urutan akhir.`);
+      if (fromReader && state.currentBook && state.currentBook.id === bookId) {
+        await reloadReaderParts();
+      }
+      await loadBooks();
+    }
+  } finally {
+    resetUploadUI();
+  }
+}
+
 function openVideoModal(book) {
   state.videoBook = book;
   el.videoUrlInput.value = book.video_url || '';
@@ -764,16 +1171,216 @@ async function saveVideoStudied(book, studied) {
 }
 
 // ================= BOOK READER =================
+function hasLoadedPdf() {
+  return state.parts.length > 0 && state.parts.some((part) => part.doc);
+}
+
+// Terjemahkan nomor halaman global (gabungan semua part) ke part & halaman lokal.
+function getPageHandle(globalPage) {
+  for (const part of state.parts) {
+    if (globalPage >= part.startPage && globalPage <= part.endPage) {
+      return { doc: part.doc, localPage: globalPage - part.startPage + 1, part };
+    }
+  }
+  const first = state.parts[0];
+  return first && first.doc ? { doc: first.doc, localPage: 1, part: first } : null;
+}
+
+async function destroyLoadedParts() {
+  for (const part of state.parts) {
+    try {
+      if (part.doc) await part.doc.destroy();
+    } catch (_) {
+      // ignore
+    }
+  }
+  state.parts = [];
+}
+
+async function loadBookParts(partsMeta) {
+  await destroyLoadedParts();
+  let cursor = 1;
+  try {
+    for (const meta of partsMeta || []) {
+      const loadingTask = pdfjsLib.getDocument({
+        url: `/uploads/${encodeURIComponent(meta.filename)}`,
+        cMapUrl: '/cmaps/',
+        cMapPacked: true,
+        disableAutoFetch: true,
+        rangeChunkSize: 65536
+      });
+      const doc = await loadingTask.promise;
+      const numPages = doc.numPages;
+      state.parts.push({
+        ...meta,
+        doc,
+        numPages,
+        startPage: cursor,
+        endPage: cursor + numPages - 1
+      });
+      cursor += numPages;
+    }
+    state.totalPages = Math.max(1, cursor - 1);
+    el.pageSlider.max = state.totalPages;
+    el.pageJumpInput.max = state.totalPages;
+    el.totalPagesLabel.textContent = `/ ${state.totalPages}`;
+  } catch (err) {
+    await destroyLoadedParts();
+    throw err;
+  }
+}
+
+function updatePartBadge() {
+  el.partCountBadge.textContent = state.parts.length;
+}
+
+function renderPartsList() {
+  updatePartBadge();
+  el.partsList.innerHTML = '';
+
+  state.parts.forEach((part, idx) => {
+    const isCurrent = state.currentPage >= part.startPage && state.currentPage <= part.endPage;
+    const li = document.createElement('li');
+    li.className = `part-item${isCurrent ? ' is-current' : ''}`;
+    li.innerHTML = `
+      <div class="part-item-info" title="Lompat ke halaman ${part.startPage}">
+        <div class="part-item-title">Bagian ${idx + 1}${isCurrent ? ' • sedang dibaca' : ''}</div>
+        <div class="part-item-name">${escapeHtml(part.original_name || part.filename)}</div>
+        <div class="part-item-meta">Hal. ${part.startPage}–${part.endPage} (${part.numPages} halaman) • ${formatBytes(part.file_size)}</div>
+      </div>
+      <div class="part-item-actions">
+        <div class="part-order-btns">
+          <button type="button" class="part-mini-btn" data-part-up="${part.id}" title="Naikkan urutan" ${idx === 0 ? 'disabled' : ''}>▲</button>
+          <button type="button" class="part-mini-btn" data-part-down="${part.id}" title="Turunkan urutan" ${idx === state.parts.length - 1 ? 'disabled' : ''}>▼</button>
+        </div>
+        <button type="button" class="part-remove-btn" data-part-del="${part.id}" title="Hapus part ini">✕</button>
+      </div>
+    `;
+
+    li.querySelector('.part-item-info').addEventListener('click', () => goToPage(part.startPage));
+    const upBtn = li.querySelector(`[data-part-up="${part.id}"]`);
+    const downBtn = li.querySelector(`[data-part-down="${part.id}"]`);
+    if (upBtn) upBtn.addEventListener('click', () => movePart(idx, -1));
+    if (downBtn) downBtn.addEventListener('click', () => movePart(idx, 1));
+    li.querySelector(`[data-part-del="${part.id}"]`).addEventListener('click', () => removePart(part, idx));
+    el.partsList.appendChild(li);
+  });
+}
+
+async function reloadReaderParts() {
+  if (!state.currentBook) return;
+  const bookId = state.currentBook.id;
+  const res = await fetch(`/api/books/${bookId}`);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Gagal memuat ulang part buku.');
+
+  await loadBookParts(data.parts || []);
+  state.currentBook = data.book;
+  state.bookmarks = data.bookmarks || [];
+  state.currentPage = Math.min(Math.max(1, state.currentPage), state.totalPages);
+  el.readerBookTitle.textContent = data.book.title;
+  state.coverCache.delete(bookId);
+  renderBookmarksList();
+  renderPartsList();
+  await renderCurrentSpread();
+  scheduleSaveProgress();
+}
+
+async function movePart(index, delta) {
+  if (!state.currentBook || state.isRendering) return;
+  const target = index + delta;
+  if (target < 0 || target >= state.parts.length) return;
+
+  const partIds = state.parts.map((p) => p.id);
+  [partIds[index], partIds[target]] = [partIds[target], partIds[index]];
+
+  setActionLoading('Mengubah urutan part...', 'Penanda halaman ikut disesuaikan');
+  try {
+    const res = await fetch(`/api/books/${state.currentBook.id}/parts/order`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ part_ids: partIds })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal mengubah urutan part.');
+    await reloadReaderParts();
+    showToast('Urutan part berhasil diperbarui.');
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    setActionLoading(null);
+  }
+}
+
+async function removePart(part, index) {
+  if (!state.currentBook || state.isRendering) return;
+  const ok = window.confirm(
+    `Hapus Bagian ${index + 1} (${part.original_name || part.filename}) beserta file PDF-nya dari buku ini?`
+  );
+  if (!ok) return;
+
+  setActionLoading('Menghapus part...', 'Memperbarui halaman dan penanda baca');
+  try {
+    const res = await fetch(`/api/books/${state.currentBook.id}/parts/${part.id}`, {
+      method: 'DELETE'
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal menghapus part.');
+
+    if (!data.parts || data.parts.length === 0) {
+      state.currentBook = null;
+      await destroyLoadedParts();
+      await closeReader();
+      showToast('Part terakhir dihapus. Buku kembali menjadi entri tanpa PDF.');
+      return;
+    }
+
+    await reloadReaderParts();
+    showToast('Part berhasil dihapus.');
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    setActionLoading(null);
+  }
+}
+
+function clearReaderCursorIdle() {
+  if (cursorIdleTimer) {
+    clearTimeout(cursorIdleTimer);
+    cursorIdleTimer = null;
+  }
+  el.readerView.classList.remove('hide-cursor');
+}
+
+function resetReaderCursorIdle() {
+  clearReaderCursorIdle();
+  if (el.readerView.classList.contains('hidden')) return;
+  cursorIdleTimer = setTimeout(() => {
+    if (!el.readerView.classList.contains('hidden')) {
+      el.readerView.classList.add('hide-cursor');
+    }
+  }, CURSOR_IDLE_MS);
+}
+
 async function openBookReader(bookId, { restart = false } = {}) {
   el.libraryView.classList.add('hidden');
   el.readerView.classList.remove('hidden');
+  startReaderClock();
+  resetReaderCursorIdle();
   el.readerLoading.classList.remove('hidden');
   el.bookmarksDrawer.classList.add('hidden');
+  el.partsDrawer.classList.add('hidden');
 
   try {
     const res = await fetch(`/api/books/${bookId}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Gagal membuka buku.');
+
+    if (!data.book.filename || !(data.parts || []).length) {
+      showToast('Buku ini belum memiliki file PDF. Upload PDF terlebih dahulu.', true);
+      closeReader();
+      return;
+    }
 
     state.currentBook = data.book;
     state.bookmarks = data.bookmarks || [];
@@ -787,28 +1394,16 @@ async function openBookReader(bookId, { restart = false } = {}) {
     updateZoomButtons();
     renderBookmarksList();
 
-    if (state.pdfDoc) {
-      await state.pdfDoc.destroy();
-      state.pdfDoc = null;
+    await loadBookParts(data.parts);
+    if (!hasLoadedPdf()) {
+      throw new Error('Gagal memuat file PDF buku.');
     }
-
-    const loadingTask = pdfjsLib.getDocument({
-      url: `/uploads/${encodeURIComponent(data.book.filename)}`,
-      cMapUrl: '/cmaps/',
-      cMapPacked: true
-    });
-
-    state.pdfDoc = await loadingTask.promise;
-    state.totalPages = state.pdfDoc.numPages;
 
     if (state.currentPage > state.totalPages) {
       state.currentPage = state.totalPages;
     }
 
-    el.pageSlider.max = state.totalPages;
-    el.pageJumpInput.max = state.totalPages;
-    el.totalPagesLabel.textContent = `/ ${state.totalPages}`;
-
+    renderPartsList();
     await renderCurrentSpread();
     scheduleSaveProgress(true);
   } catch (err) {
@@ -820,6 +1415,8 @@ async function openBookReader(bookId, { restart = false } = {}) {
 }
 
 async function closeReader() {
+  stopReaderClock();
+  clearReaderCursorIdle();
   if (state.isFocusMode) {
     setFocusMode(false, false);
   }
@@ -829,10 +1426,7 @@ async function closeReader() {
   if (document.fullscreenElement) {
     document.exitFullscreen().catch(() => {});
   }
-  if (state.pdfDoc) {
-    await state.pdfDoc.destroy();
-    state.pdfDoc = null;
-  }
+  await destroyLoadedParts();
   state.currentBook = null;
   el.readerView.classList.add('hidden');
   el.libraryView.classList.remove('hidden');
@@ -870,13 +1464,14 @@ async function computeScale(samplePage) {
 }
 
 async function renderPageToCanvas(pageNumber, canvas, scale) {
-  if (!pageNumber || !state.pdfDoc) {
+  const handle = pageNumber ? getPageHandle(pageNumber) : null;
+  if (!handle) {
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     return;
   }
 
-  const page = await state.pdfDoc.getPage(pageNumber);
+  const page = await handle.doc.getPage(handle.localPage);
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cssViewport = page.getViewport({ scale });
   const renderViewport = page.getViewport({ scale: scale * dpr });
@@ -894,13 +1489,14 @@ async function renderPageToCanvas(pageNumber, canvas, scale) {
 }
 
 async function renderCurrentSpread() {
-  if (!state.pdfDoc || state.isRendering) return;
+  if (!hasLoadedPdf() || state.isRendering) return;
   state.isRendering = true;
 
   try {
     const { leftPage, rightPage } = getSpreadPages();
     const refPageNum = leftPage || rightPage || 1;
-    const refPage = await state.pdfDoc.getPage(refPageNum);
+    const refHandle = getPageHandle(refPageNum);
+    const refPage = await refHandle.doc.getPage(refHandle.localPage);
     const scale = await computeScale(refPage);
 
     el.zoomLabel.textContent = `${Math.round(scale * 100)}%`;
@@ -932,6 +1528,7 @@ async function renderCurrentSpread() {
     }
 
     updateReaderControlsUI(leftPage, rightPage);
+    renderPartsList();
     updatePanState();
   } finally {
     state.isRendering = false;
@@ -987,7 +1584,7 @@ function copyCanvasSnapshot(sourceCanvas, targetCanvas) {
 }
 
 async function turnPage(direction) {
-  if (!state.pdfDoc || state.isFlipping || state.isRendering) return;
+  if (!hasLoadedPdf() || state.isFlipping || state.isRendering) return;
   const step = state.viewMode === 'landscape' ? 2 : 1;
 
   let nextTarget = state.currentPage;
@@ -1013,37 +1610,53 @@ async function turnPage(direction) {
 
   state.isFlipping = true;
 
-  // Snapshot current page onto flip front
-  const frontSource = direction === 'next' ? el.rightCanvas : (state.viewMode === 'landscape' ? el.leftCanvas : el.rightCanvas);
+  // Snapshot current page onto flip front and show overlay BEFORE re-rendering underneath
+  // so the old page never flashes to the new page before the flip starts.
+  const isPortrait = state.viewMode === 'portrait';
+  const frontSource = isPortrait
+    ? el.rightCanvas
+    : (direction === 'next' ? el.rightCanvas : el.leftCanvas);
   copyCanvasSnapshot(frontSource, el.flipFrontCanvas);
 
-  state.currentPage = nextTarget;
-  await renderCurrentSpread();
-
-  // Snapshot destination page onto flip back
-  const backSource = direction === 'next' ? (state.viewMode === 'landscape' ? el.leftCanvas : el.rightCanvas) : el.rightCanvas;
-  copyCanvasSnapshot(backSource, el.flipBackCanvas);
-
-  // Trigger CSS 3D flip
   el.flipCard.className = 'flip-card';
   el.flipCard.classList.add(direction === 'next' ? 'from-right' : 'from-left');
   el.flipOverlay.classList.remove('hidden');
 
-  // Force reflow before adding active transform class
-  void el.flipCard.offsetWidth;
-  el.flipCard.classList.add(direction === 'next' ? 'flip-next-active' : 'flip-prev-active');
+  state.currentPage = nextTarget;
+  await renderCurrentSpread();
 
-  setTimeout(() => {
+  // Snapshot destination page onto flip back (landscape uses back face; portrait keeps clean paper back)
+  if (!isPortrait) {
+    const backSource = direction === 'next' ? el.leftCanvas : el.rightCanvas;
+    copyCanvasSnapshot(backSource, el.flipBackCanvas);
+  } else {
+    el.flipBackCanvas.width = el.flipFrontCanvas.width;
+    el.flipBackCanvas.height = el.flipFrontCanvas.height;
+    el.flipBackCanvas.getContext('2d').clearRect(0, 0, el.flipBackCanvas.width, el.flipBackCanvas.height);
+  }
+
+  // Force reflow on next frame before starting CSS 3D flip
+  void el.flipCard.offsetWidth;
+  requestAnimationFrame(() => {
+    el.flipCard.classList.add(direction === 'next' ? 'flip-next-active' : 'flip-prev-active');
+  });
+
+  let finished = false;
+  const finishFlip = () => {
+    if (finished) return;
+    finished = true;
     el.flipOverlay.classList.add('hidden');
     el.flipCard.className = 'flip-card';
     state.isFlipping = false;
-  }, 430);
+  };
+  el.flipCard.addEventListener('transitionend', finishFlip, { once: true });
+  setTimeout(finishFlip, 720);
 
   scheduleSaveProgress();
 }
 
 async function goToPage(pageNum) {
-  if (!state.pdfDoc) return;
+  if (!hasLoadedPdf()) return;
   const clamped = Math.min(state.totalPages, Math.max(1, Number(pageNum) || 1));
   if (clamped === state.currentPage) return;
   state.currentPage = clamped;
@@ -1086,13 +1699,15 @@ async function setFocusMode(enabled, rerender = true) {
     showToast('Mode Fokus aktif — tekan Z untuk keluar');
   }
 
-  if (rerender && state.pdfDoc && state.zoomMode !== 'custom') {
+  if (rerender && hasLoadedPdf() && state.zoomMode !== 'custom') {
     await renderCurrentSpread();
   }
 }
 
 async function adjustZoom(delta) {
-  const refPage = await state.pdfDoc.getPage(state.currentPage);
+  if (!hasLoadedPdf()) return;
+  const refHandle = getPageHandle(state.currentPage);
+  const refPage = await refHandle.doc.getPage(refHandle.localPage);
   const currentScale = await computeScale(refPage);
   state.zoomMode = 'custom';
   state.zoomLevel = Math.min(3.0, Math.max(0.4, Number((currentScale + delta).toFixed(2))));
@@ -1123,6 +1738,7 @@ async function saveProgressNow() {
       body: JSON.stringify({
         last_page: state.currentPage,
         total_pages: state.totalPages,
+        part_page_counts: state.parts.map((part) => ({ id: part.id, num_pages: part.numPages })),
         view_mode: state.viewMode,
         zoom_mode: state.zoomMode,
         zoom_level: state.zoomLevel
@@ -1218,20 +1834,169 @@ async function deleteBookmark(bookmarkId) {
   }
 }
 
+// ================= SERVER CONTROL =================
+function showServerOffline({ restarting = false } = {}) {
+  el.serverOfflineTitle.textContent = restarting ? 'Server sedang di-restart...' : 'Server dimatikan';
+  el.serverOfflineDesc.innerHTML = restarting
+    ? 'Menunggu server menyala kembali di port yang sama...'
+    : 'Port telah dikosongkan. Jalankan <code>npm start</code> atau klik tombol di bawah jika server sudah dinyalakan kembali.';
+  el.reconnectServerBtn.classList.toggle('hidden', restarting);
+  el.serverOffline.classList.remove('hidden');
+}
+
+async function waitForServer(timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      if (res.ok) return true;
+    } catch (_) {
+      // Server belum siap, coba lagi.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return false;
+}
+
+async function restartServer() {
+  if (!window.confirm('Restart server? Port akan dikosongkan lalu server dijalankan ulang, dan halaman dimuat ulang setelahnya.')) {
+    return;
+  }
+
+  setUploadButtonsDisabled(true);
+  setActionLoading('Me-restart server...', 'Menutup koneksi lalu menjalankan ulang server');
+  try {
+    await fetch('/api/server/restart', { method: 'POST' });
+  } catch (_) {
+    // Wajar bila koneksi terputus saat server menutup port.
+  }
+
+  setActionLoading(null);
+  showServerOffline({ restarting: true });
+  const online = await waitForServer(25000);
+  if (online) {
+    window.location.reload();
+    return;
+  }
+
+  setUploadButtonsDisabled(false);
+  el.serverOfflineTitle.textContent = 'Server belum merespon';
+  el.serverOfflineDesc.textContent = 'Restart otomatis mungkin gagal. Jalankan npm start secara manual lalu klik tombol sambungkan ulang.';
+  el.reconnectServerBtn.classList.remove('hidden');
+}
+
+async function shutdownServer() {
+  if (!window.confirm('Matikan server dan kosongkan port? Aplikasi tidak bisa diakses sampai server dinyalakan kembali.')) {
+    return;
+  }
+
+  setUploadButtonsDisabled(true);
+  setActionLoading('Mematikan server...', 'Melepaskan port');
+  try {
+    const res = await fetch('/api/server/shutdown', { method: 'POST' });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || 'Gagal mematikan server.');
+    }
+  } catch (err) {
+    if (!(err instanceof TypeError)) {
+      setActionLoading(null);
+      setUploadButtonsDisabled(false);
+      showToast(err.message, true);
+      return;
+    }
+    // TypeError berarti koneksi putus karena server sudah menutup port.
+  }
+
+  setActionLoading(null);
+  showServerOffline({ restarting: false });
+}
+
 // ================= EVENT LISTENERS =================
 function bindEvents() {
   applyTheme(state.theme);
   if (!VALID_SORT_OPTIONS.includes(state.sortBy)) state.sortBy = 'recent';
   if (!VALID_STATUS_FILTERS.includes(state.statusFilter)) state.statusFilter = 'all';
 
+  el.loadMoreBtn.addEventListener('click', loadMoreBooks);
+  el.restartServerBtn.addEventListener('click', restartServer);
+  el.shutdownServerBtn.addEventListener('click', shutdownServer);
+  el.reconnectServerBtn.addEventListener('click', async () => {
+    if (await waitForServer(3000)) window.location.reload();
+    else showToast('Server belum menyala. Jalankan npm start terlebih dahulu.', true);
+  });
+
   el.searchInput.addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
+    updateSearchControlsUI();
+    resetLibraryPagination();
     renderBookshelf();
+    renderQuickSearchDropdown();
   });
+
+  el.searchInput.addEventListener('focus', () => {
+    if (el.searchInput.value.trim()) renderQuickSearchDropdown();
+  });
+
+  el.searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      hideQuickSearchDropdown();
+      el.searchInput.blur();
+    }
+  });
+
+  if (el.clearSearchBtn) {
+    el.clearSearchBtn.addEventListener('click', () => {
+      el.searchInput.value = '';
+      state.searchQuery = '';
+      updateSearchControlsUI();
+      hideQuickSearchDropdown();
+      resetLibraryPagination();
+      renderBookshelf();
+      el.searchInput.focus();
+    });
+  }
+
+  if (el.searchForm) {
+    el.searchForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      state.searchQuery = el.searchInput.value;
+      updateSearchControlsUI();
+      resetLibraryPagination();
+      renderBookshelf();
+      renderQuickSearchDropdown();
+      if (el.booksGrid && state.searchQuery.trim()) {
+        el.booksGrid.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+  }
+
+  document.addEventListener('click', (e) => {
+    if (el.searchForm && !el.searchForm.contains(e.target)) {
+      hideQuickSearchDropdown();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (el.libraryView.classList.contains('hidden')) return;
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if ((e.key === '/' && !e.ctrlKey && !e.metaKey) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
+      e.preventDefault();
+      el.searchInput.focus();
+      el.searchInput.select();
+    }
+  });
+
+  ['mousemove', 'mousedown', 'pointerdown', 'wheel', 'touchstart'].forEach((evt) => {
+    el.readerView.addEventListener(evt, resetReaderCursorIdle, { passive: true });
+  });
+  el.readerView.addEventListener('mouseleave', clearReaderCursorIdle);
 
   el.sortSelect.addEventListener('change', (e) => {
     state.sortBy = e.target.value;
     localStorage.setItem('pdf_reader_sort', state.sortBy);
+    resetLibraryPagination();
     renderBookshelf();
   });
 
@@ -1240,6 +2005,7 @@ function bindEvents() {
     if (!chip) return;
     state.statusFilter = chip.dataset.filter;
     localStorage.setItem('pdf_reader_status_filter', state.statusFilter);
+    resetLibraryPagination();
     renderBookshelf();
   });
 
@@ -1248,14 +2014,26 @@ function bindEvents() {
     if (!chip) return;
     const letter = chip.dataset.letter;
     state.letterFilter = letter !== 'all' && state.letterFilter === letter ? 'all' : letter;
+    resetLibraryPagination();
     renderBookshelf();
   });
 
+  if (el.openNewEntryBtn) el.openNewEntryBtn.addEventListener('click', openNewEntryModal);
   el.openUploadBtn.addEventListener('click', () => el.fileInput.click());
   el.emptyUploadBtn.addEventListener('click', () => el.fileInput.click());
-  el.dropZone.addEventListener('click', () => el.fileInput.click());
+  el.dropZone.addEventListener('click', (e) => {
+    if (e.target === el.fileInput || e.target === el.attachFileInput) return;
+    el.fileInput.click();
+  });
+  el.fileInput.addEventListener('click', (e) => e.stopPropagation());
   el.fileInput.addEventListener('change', (e) => {
     if (e.target.files && e.target.files.length > 0) uploadPdfFiles(e.target.files);
+  });
+
+  el.mergeOptionLabel.addEventListener('click', (e) => e.stopPropagation());
+  el.attachFileInput.addEventListener('click', (e) => e.stopPropagation());
+  el.attachFileInput.addEventListener('change', (e) => {
+    if (e.target.files && e.target.files.length > 0) uploadAttachPdf(e.target.files);
   });
 
   el.dropZone.addEventListener('dragover', (e) => {
@@ -1279,6 +2057,12 @@ function bindEvents() {
   el.cancelRenameBtn.addEventListener('click', closeRenameModal);
   el.renameModal.addEventListener('click', (e) => {
     if (e.target === el.renameModal) closeRenameModal();
+  });
+
+  el.newEntryForm.addEventListener('submit', executeNewEntry);
+  el.cancelNewEntryBtn.addEventListener('click', closeNewEntryModal);
+  el.newEntryModal.addEventListener('click', (e) => {
+    if (e.target === el.newEntryModal) closeNewEntryModal();
   });
 
   el.videoForm.addEventListener('submit', executeVideoSave);
@@ -1314,7 +2098,18 @@ function bindEvents() {
   });
 
   el.toggleBookmarkBtn.addEventListener('click', () => addOrToggleBookmark(null));
-  el.openBookmarksBtn.addEventListener('click', () => el.bookmarksDrawer.classList.toggle('hidden'));
+  el.openBookmarksBtn.addEventListener('click', () => {
+    el.partsDrawer.classList.add('hidden');
+    el.bookmarksDrawer.classList.toggle('hidden');
+  });
+  el.openPartsBtn.addEventListener('click', () => {
+    el.bookmarksDrawer.classList.add('hidden');
+    el.partsDrawer.classList.toggle('hidden');
+  });
+  el.closePartsBtn.addEventListener('click', () => el.partsDrawer.classList.add('hidden'));
+  el.addPartBtn.addEventListener('click', () => {
+    if (state.currentBook) promptAttachPdf(state.currentBook, { fromReader: true });
+  });
   el.closeBookmarksBtn.addEventListener('click', () => el.bookmarksDrawer.classList.add('hidden'));
   el.saveBookmarkBtn.addEventListener('click', () => {
     addOrToggleBookmark(el.bookmarkLabelInput.value.trim() || `Halaman ${state.currentPage}`);
@@ -1337,6 +2132,10 @@ function bindEvents() {
   window.addEventListener('keydown', (e) => {
     if (!el.renameModal.classList.contains('hidden')) {
       if (e.key === 'Escape') closeRenameModal();
+      return;
+    }
+    if (!el.newEntryModal.classList.contains('hidden')) {
+      if (e.key === 'Escape') closeNewEntryModal();
       return;
     }
     if (!el.videoModal.classList.contains('hidden')) {
@@ -1363,11 +2162,18 @@ function bindEvents() {
     } else if (e.key.toLowerCase() === 'z') {
       e.preventDefault();
       setFocusMode(!state.isFocusMode);
+    } else if (e.key.toLowerCase() === 't' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (state.isFocusMode || document.fullscreenElement) {
+        updateReaderClocks();
+        el.focusClockOverlay.classList.remove('hidden');
+      }
     } else if (e.key.toLowerCase() === 'b') {
       addOrToggleBookmark(null);
     } else if (e.key === 'Escape') {
       if (!el.bookmarksDrawer.classList.contains('hidden')) {
         el.bookmarksDrawer.classList.add('hidden');
+      } else if (!el.partsDrawer.classList.contains('hidden')) {
+        el.partsDrawer.classList.add('hidden');
       } else if (state.isFocusMode) {
         setFocusMode(false);
       } else {
@@ -1376,11 +2182,21 @@ function bindEvents() {
     }
   });
 
+  window.addEventListener('keyup', (e) => {
+    if (e.key.toLowerCase() === 't' && el.focusClockOverlay) {
+      el.focusClockOverlay.classList.add('hidden');
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    if (el.focusClockOverlay) el.focusClockOverlay.classList.add('hidden');
+  });
+
   // Ctrl + Wheel zoom
   el.readerStage.addEventListener(
     'wheel',
     (e) => {
-      if (!e.ctrlKey || !state.pdfDoc) return;
+      if (!e.ctrlKey || !hasLoadedPdf()) return;
       e.preventDefault();
       adjustZoom(e.deltaY < 0 ? 0.12 : -0.12);
     },
@@ -1421,7 +2237,7 @@ function bindEvents() {
   // Re-fit on resize
   let resizeTimer = null;
   window.addEventListener('resize', () => {
-    if (!state.pdfDoc || state.zoomMode === 'custom') return;
+    if (!hasLoadedPdf() || state.zoomMode === 'custom') return;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => renderCurrentSpread(), 150);
   });

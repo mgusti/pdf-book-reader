@@ -66,9 +66,13 @@ async function main() {
 
   const filenames = new Set();
 
-  // 1) Semua nama file yang dirujuk di database
+  // 1) Semua nama file yang dirujuk di database (books + book_parts)
   const [rows] = await pool.query('SELECT filename FROM books');
   for (const row of rows) {
+    if (row.filename) filenames.add(row.filename);
+  }
+  const [partRows] = await pool.query('SELECT filename FROM book_parts');
+  for (const row of partRows) {
     if (row.filename) filenames.add(row.filename);
   }
 
