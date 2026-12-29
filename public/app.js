@@ -67,6 +67,7 @@ const state = {
   isRendering: false,
   isFlipping: false,
   isFocusMode: false,
+  showingCompletion: false,
   saveTimer: null,
   coverCache: new Map(), // bookId -> dataURL
   coverQueue: [],
@@ -84,6 +85,7 @@ const el = {
   clearSearchBtn: document.getElementById('clearSearchBtn'),
   searchBtn: document.getElementById('searchBtn'),
   quickSearchDropdown: document.getElementById('quickSearchDropdown'),
+  downloadAllBtn: document.getElementById('downloadAllBtn'),
   openNewEntryBtn: document.getElementById('openNewEntryBtn'),
   openUploadBtn: document.getElementById('openUploadBtn'),
   restartServerBtn: document.getElementById('restartServerBtn'),
@@ -172,6 +174,11 @@ const el = {
   prevPageBtn: document.getElementById('prevPageBtn'),
   nextPageBtn: document.getElementById('nextPageBtn'),
   readerLoading: document.getElementById('readerLoading'),
+  bookCompletionBanner: document.getElementById('bookCompletionBanner'),
+  completionSubtitle: document.getElementById('completionSubtitle'),
+  completionHomeBtn: document.getElementById('completionHomeBtn'),
+  completionRestartBtn: document.getElementById('completionRestartBtn'),
+  dismissCompletionBtn: document.getElementById('dismissCompletionBtn'),
 
   pageJumpInput: document.getElementById('pageJumpInput'),
   totalPagesLabel: document.getElementById('totalPagesLabel'),
@@ -1482,6 +1489,7 @@ async function openBookReader(bookId, { restart = false } = {}) {
     state.zoomMode = data.book.zoom_mode || 'fit-screen';
     state.zoomLevel = Number(data.book.zoom_level) || 1.0;
     state.currentPage = restart ? 1 : Math.max(1, Number(data.book.last_page) || 1);
+    hideCompletionScreen();
 
     el.readerBookTitle.textContent = data.book.title;
     updateModeButtons();
@@ -1522,6 +1530,7 @@ async function closeReader() {
   }
   await destroyLoadedParts();
   state.currentBook = null;
+  hideCompletionScreen();
   el.readerView.classList.add('hidden');
   el.libraryView.classList.remove('hidden');
   loadBooks();
@@ -1629,8 +1638,28 @@ async function renderCurrentSpread() {
   }
 }
 
+function showCompletionScreen() {
+  if (!hasLoadedPdf()) return;
+  state.showingCompletion = true;
+  const title = state.currentBook?.title || 'buku ini';
+  el.completionSubtitle.textContent = `Anda telah menyelesaikan "${title}" (${state.totalPages} halaman).`;
+  el.bookCompletionBanner.classList.remove('hidden');
+  el.nextPageBtn.disabled = true;
+}
+
+function hideCompletionScreen() {
+  state.showingCompletion = false;
+  el.bookCompletionBanner.classList.add('hidden');
+  if (hasLoadedPdf()) {
+    el.nextPageBtn.disabled = false;
+  }
+}
+
 function updateReaderControlsUI(leftPage, rightPage) {
   const activePage = state.viewMode === 'landscape' ? (leftPage || 1) : state.currentPage;
+  const pageStep = state.viewMode === 'landscape' ? '2' : '1';
+  el.pageSlider.step = pageStep;
+  el.pageJumpInput.step = pageStep;
   el.pageSlider.value = activePage;
   el.pageJumpInput.value = activePage;
   el.bookmarkCurrentPageNum.textContent = state.currentPage;
@@ -1638,16 +1667,19 @@ function updateReaderControlsUI(leftPage, rightPage) {
   const progressPage = state.viewMode === 'landscape' ? (rightPage || leftPage || 1) : state.currentPage;
   const pct = state.totalPages > 0 ? Math.min(100, Math.round((progressPage / state.totalPages) * 100)) : 0;
   el.progressPercentLabel.textContent = `${pct}% dibaca`;
-  el.lastSavedPageLabel.textContent = `Penanda baca: Hal. ${state.currentPage} dari ${state.totalPages}`;
+  if (state.viewMode === 'landscape' && leftPage && rightPage) {
+    el.lastSavedPageLabel.textContent = `Penanda baca: Hal. ${leftPage}–${rightPage} dari ${state.totalPages}`;
+  } else {
+    el.lastSavedPageLabel.textContent = `Penanda baca: Hal. ${state.currentPage} dari ${state.totalPages}`;
+  }
 
-  // Prev / Next button states
+  // Prev / Next button states (next stays enabled on last page to open completion screen)
   if (state.viewMode === 'portrait') {
     el.prevPageBtn.disabled = state.currentPage <= 1;
-    el.nextPageBtn.disabled = state.currentPage >= state.totalPages;
   } else {
     el.prevPageBtn.disabled = (leftPage || 1) <= 1;
-    el.nextPageBtn.disabled = !rightPage || rightPage >= state.totalPages;
   }
+  el.nextPageBtn.disabled = state.showingCompletion;
 
   // Page stack thickness visual
   const leftRatio = Math.min(1, (activePage - 1) / Math.max(1, state.totalPages));
@@ -1679,16 +1711,26 @@ function copyCanvasSnapshot(sourceCanvas, targetCanvas) {
 
 async function turnPage(direction) {
   if (!hasLoadedPdf() || state.isFlipping || state.isRendering) return;
-  const step = state.viewMode === 'landscape' ? 2 : 1;
+
+  if (state.showingCompletion) {
+    if (direction === 'prev') hideCompletionScreen();
+    return;
+  }
 
   let nextTarget = state.currentPage;
   if (direction === 'next') {
     if (state.viewMode === 'landscape') {
       const { leftPage } = getSpreadPages();
-      if (leftPage + 2 > state.totalPages) return;
+      if (leftPage + 2 > state.totalPages) {
+        showCompletionScreen();
+        return;
+      }
       nextTarget = leftPage + 2;
     } else {
-      if (state.currentPage >= state.totalPages) return;
+      if (state.currentPage >= state.totalPages) {
+        showCompletionScreen();
+        return;
+      }
       nextTarget = state.currentPage + 1;
     }
   } else {
@@ -1751,11 +1793,23 @@ async function turnPage(direction) {
 
 async function goToPage(pageNum) {
   if (!hasLoadedPdf()) return;
+  hideCompletionScreen();
   const clamped = Math.min(state.totalPages, Math.max(1, Number(pageNum) || 1));
   if (clamped === state.currentPage) return;
   state.currentPage = clamped;
   await renderCurrentSpread();
   scheduleSaveProgress();
+}
+
+async function restartFromFirstPage() {
+  if (!hasLoadedPdf()) return;
+  hideCompletionScreen();
+  if (state.currentPage === 1) {
+    await renderCurrentSpread();
+  } else {
+    await goToPage(1);
+  }
+  scheduleSaveProgress(true);
 }
 
 // ================= MODE & ZOOM CONTROLS =================
@@ -1825,12 +1879,16 @@ function scheduleSaveProgress(immediate = false) {
 async function saveProgressNow() {
   if (!state.currentBook) return;
   clearTimeout(state.saveTimer);
+  const { leftPage, rightPage } = getSpreadPages();
+  const effectiveLastPage = state.viewMode === 'landscape'
+    ? Math.min(state.totalPages, rightPage || leftPage || state.currentPage)
+    : state.currentPage;
   try {
     const res = await fetch(`/api/books/${state.currentBook.id}/progress`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        last_page: state.currentPage,
+        last_page: effectiveLastPage,
         total_pages: state.totalPages,
         part_page_counts: state.parts.map((part) => ({ id: part.id, num_pages: part.numPages })),
         view_mode: state.viewMode,
@@ -2135,6 +2193,21 @@ function bindEvents() {
     renderBookshelf();
   });
 
+  if (el.downloadAllBtn) {
+    el.downloadAllBtn.addEventListener('click', () => {
+      if (!state.books.length) {
+        showToast('Belum ada buku untuk didownload.', true);
+        return;
+      }
+      showToast('Menyiapkan file ZIP semua buku...');
+      const link = document.createElement('a');
+      link.href = '/api/books/download-all';
+      link.download = 'pustaka-pdf-semua-buku.zip';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    });
+  }
   if (el.openNewEntryBtn) el.openNewEntryBtn.addEventListener('click', openNewEntryModal);
   el.openUploadBtn.addEventListener('click', () => el.fileInput.click());
   el.emptyUploadBtn.addEventListener('click', () => el.fileInput.click());
@@ -2190,6 +2263,9 @@ function bindEvents() {
 
   // Reader navigation
   el.backToLibBtn.addEventListener('click', closeReader);
+  el.completionHomeBtn.addEventListener('click', closeReader);
+  el.completionRestartBtn.addEventListener('click', restartFromFirstPage);
+  el.dismissCompletionBtn.addEventListener('click', hideCompletionScreen);
   el.prevPageBtn.addEventListener('click', () => turnPage('prev'));
   el.nextPageBtn.addEventListener('click', () => turnPage('next'));
   el.leftPageSlot.addEventListener('click', () => {
@@ -2260,7 +2336,31 @@ function bindEvents() {
       return;
     }
     if (el.readerView.classList.contains('hidden')) return;
-    if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+    const activeEl = document.activeElement;
+    if (
+      activeEl &&
+      (activeEl.tagName === 'TEXTAREA' || (activeEl.tagName === 'INPUT' && activeEl.type !== 'range'))
+    ) {
+      return;
+    }
+
+    if (state.showingCompletion) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        closeReader();
+        return;
+      }
+      if (e.key === 'Backspace') {
+        e.preventDefault();
+        restartFromFirstPage();
+        return;
+      }
+      if (e.key === 'ArrowLeft' || e.key === 'Escape') {
+        e.preventDefault();
+        hideCompletionScreen();
+        return;
+      }
+    }
 
     if (e.key === 'ArrowRight' || e.key === ' ') {
       e.preventDefault();

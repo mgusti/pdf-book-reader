@@ -11,6 +11,7 @@ loadEnv();
 
 const { pool, ensureSchema, startKeepAlive, getServerTimeoutInfo } = require('./db');
 const { createStorage, buildSafeFilename } = require('./storage');
+const { ZipStreamWriter } = require('./zip-stream');
 
 const app = express();
 let activeServer = null;
@@ -188,6 +189,101 @@ app.get('/api/books', async (_req, res, next) => {
     res.json({ books: rows });
   } catch (err) {
     next(err);
+  }
+});
+
+// Download all books as a streaming ZIP archive
+function sanitizeZipFilenamePart(text, maxLen = 110) {
+  return String(text || '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen)
+    .replace(/[.\s_]+$/g, '');
+}
+
+function formatVideoLinkForFilename(videoUrl) {
+  if (!videoUrl) return '';
+  const withoutProtocol = String(videoUrl).trim().replace(/^https?:\/\//i, '');
+  return sanitizeZipFilenamePart(withoutProtocol, 80);
+}
+
+function buildBookDownloadBaseName(book) {
+  const titlePart = sanitizeZipFilenamePart(book.title || `Buku ${book.id}`, 100) || `Buku_${book.id}`;
+  const videoPart = formatVideoLinkForFilename(book.video_url);
+  return videoPart ? `${titlePart} - ${videoPart}` : titlePart;
+}
+
+function ensureUniqueZipEntryName(desiredName, usedNames) {
+  if (!usedNames.has(desiredName.toLowerCase())) {
+    usedNames.add(desiredName.toLowerCase());
+    return desiredName;
+  }
+  const extIndex = desiredName.lastIndexOf('.');
+  const stem = extIndex > 0 ? desiredName.slice(0, extIndex) : desiredName;
+  const ext = extIndex > 0 ? desiredName.slice(extIndex) : '';
+  let counter = 2;
+  while (usedNames.has(`${stem} (${counter})${ext}`.toLowerCase())) {
+    counter += 1;
+  }
+  const uniqueName = `${stem} (${counter})${ext}`;
+  usedNames.add(uniqueName.toLowerCase());
+  return uniqueName;
+}
+
+app.get('/api/books/download-all', async (_req, res, next) => {
+  try {
+    const [books] = await pool.query('SELECT * FROM books ORDER BY id ASC');
+    if (!books.length) {
+      return res.status(404).json({ error: 'Belum ada buku untuk didownload.' });
+    }
+
+    const [allParts] = await pool.query(
+      'SELECT * FROM book_parts ORDER BY book_id ASC, sort_order ASC, id ASC'
+    );
+    const partsByBook = new Map();
+    for (const part of allParts) {
+      if (!partsByBook.has(part.book_id)) partsByBook.set(part.book_id, []);
+      partsByBook.get(part.book_id).push(part);
+    }
+
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="pustaka-pdf-semua-buku.zip"');
+    res.setHeader('Cache-Control', 'no-store');
+
+    const zip = new ZipStreamWriter(res);
+    const usedNames = new Set();
+
+    for (const book of books) {
+      const baseName = buildBookDownloadBaseName(book);
+      const parts = partsByBook.get(book.id) || [];
+      const fallbackFiles = parts.length
+        ? parts.map((p) => p.filename)
+        : (book.filename ? [book.filename] : []);
+
+      if (fallbackFiles.length > 0) {
+        for (let i = 0; i < fallbackFiles.length; i += 1) {
+          const partSuffix = fallbackFiles.length > 1 ? ` - Part ${i + 1}` : '';
+          const entryName = ensureUniqueZipEntryName(`${baseName}${partSuffix}.pdf`, usedNames);
+          const file = await storage.getFile(fallbackFiles[i]);
+          if (file && file.stream) {
+            await zip.addStream(entryName, file.stream);
+          }
+        }
+      } else if (book.video_url) {
+        // Buku tanpa PDF: tampilkan link video saja di dalam file .txt
+        const entryName = ensureUniqueZipEntryName(`${baseName}.txt`, usedNames);
+        await zip.addBuffer(entryName, `${book.video_url}\n`);
+      }
+    }
+
+    await zip.finalize();
+  } catch (err) {
+    if (!res.headersSent) {
+      next(err);
+    } else {
+      res.destroy(err);
+    }
   }
 });
 

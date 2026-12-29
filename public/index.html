@@ -42,6 +42,9 @@
           <button type="button" class="theme-dot theme-dot-plum" data-theme="plum" title="Ungu Lembut" aria-label="Tema Ungu Lembut"></button>
           <button type="button" class="theme-dot theme-dot-dark" data-theme="dark" title="Mode Malam" aria-label="Tema Mode Malam"></button>
         </div>
+        <button id="downloadAllBtn" class="btn btn-secondary" type="button" title="Download semua buku (PDF &amp; tautan video)">
+          <span>⬇ Download Semua</span>
+        </button>
         <button id="openNewEntryBtn" class="btn btn-secondary" type="button">
           <span>+ Judul/Video</span>
         </button>
@@ -297,6 +300,28 @@
       <div id="readerLoading" class="reader-loading hidden">
         <div class="spinner"></div>
         <p>Membuka halaman buku...</p>
+      </div>
+
+      <!-- Post-Last-Page Completion Overlay -->
+      <div id="bookCompletionBanner" class="book-completion-overlay hidden" role="dialog" aria-modal="true" aria-live="polite" aria-label="Buku selesai dibaca">
+        <div class="book-completion-card">
+          <div class="completion-icon" aria-hidden="true">🎉</div>
+          <h2 class="completion-title">Selamat! Buku Selesai Dibaca</h2>
+          <p id="completionSubtitle" class="completion-subtitle">Anda telah menyelesaikan seluruh halaman buku ini.</p>
+          <div class="completion-actions">
+            <button id="completionHomeBtn" class="btn btn-primary" type="button">
+              <span>Kembali ke Halaman Utama</span>
+              <kbd class="completion-kbd">Enter</kbd>
+            </button>
+            <button id="completionRestartBtn" class="btn btn-secondary" type="button">
+              <span>Ulangi dari Halaman 1</span>
+              <kbd class="completion-kbd">Backspace</kbd>
+            </button>
+          </div>
+          <button id="dismissCompletionBtn" class="completion-back-link" type="button">
+            ← Kembali ke halaman terakhir
+          </button>
+        </div>
       </div>
     </div>
 

@@ -29,7 +29,9 @@ Aplikasi web sederhana untuk membaca file PDF dengan pengalaman seperti membuka 
   - Tambah/ubah/hapus tautan `http://` atau `https://` lewat modal di kartu buku.
   - Status **Belum dipelajari / Sudah dipelajari**: otomatis berubah saat tautan diklik (dibuka di tab baru), bisa dikoreksi manual dengan tombol toggle.
   - Filter **Video belum dipelajari** untuk mencari buku yang videonya belum ditonton. Mengganti tautan otomatis mereset status.
-- **Mode baca** portrait (1 halaman) / landscape (2 halaman seperti buku).
+- **Mode baca** portrait (1 halaman) / landscape (2 halaman seperti buku): pada mode landscape, navigasi (`→`/`←`, klik, maupun slider/input halaman) otomatis melompat **2 halaman sekaligus** sesuai halaman yang terbuka dan progres baca mencatat halaman terjauh pada spread tersebut.
+- **Layar ucapan selamat setelah halaman terakhir**: saat sudah di halaman terakhir lalu menekan `→` / `Spasi` / tombol berikutnya, tampil layar ucapan selamat (tidak menutupi halaman terakhir saat masih dibaca) dengan pintasan **`Enter`** untuk kembali ke halaman utama, **`Backspace`** untuk mengulang dari halaman 1, serta **`←`** / **`Esc`** untuk kembali melihat halaman terakhir.
+- **Download semua buku (`⬇ Download Semua`)**: mengunduh seluruh koleksi dalam satu file ZIP (`pustaka-pdf-semua-buku.zip`) secara *streaming*; nama file mengikuti format `<Judul Buku> - <Link Video>` (jika ada tautan video, atau `- Part 1`, `- Part 2` untuk multi-part), dan untuk buku tanpa PDF dibuatkan file `.txt` berisi tautan video saja.
 - **Zoom fleksibel**: fit layar, fit lebar, atau zoom manual.
 - **Penanda baca otomatis**: halaman terakhir tersimpan dan dibuka kembali saat buku dipilih. Bila progres sudah **100%**, tombol berubah menjadi **↺ Ulangi Baca** (gaya outline berbeda) dan membuka buku dari halaman 1.
 - **Bookmark halaman** dengan label opsional.
@@ -61,6 +63,7 @@ Aplikasi web sederhana untuk membaca file PDF dengan pengalaman seperti membuka 
 ├── db.js              # Koneksi MySQL + inisialisasi schema
 ├── env.js             # Loader file .env sederhana (tanpa dependency tambahan)
 ├── storage.js         # Abstraksi storage (webdav / local / s3)
+├── zip-stream.js      # Streaming ZIP writer untuk download semua buku
 ├── server.js          # Server Express + REST API
 ├── schema.sql         # Skema database (opsional, bisa dijalankan manual)
 ├── .env.example       # Contoh konfigurasi environment
@@ -253,6 +256,7 @@ Jika suatu saat butuh object storage (MinIO di mesin lain, Cloudflare R2, Backbl
 | Method | Endpoint | Deskripsi |
 |---|---|---|
 | `GET` | `/api/books` | List buku + jumlah bookmark & part |
+| `GET` | `/api/books/download-all` | Unduh semua buku sebagai arsip ZIP (PDF + `.txt` tautan video untuk buku tanpa PDF) |
 | `GET` | `/api/books/:id` | Detail buku + daftar part berurutan + bookmark |
 | `POST` | `/api/books` | Buat entri buku tanpa PDF (judul + `video_url` opsional) |
 | `POST` | `/api/books/upload` | Upload buku baru dengan PDF pertama (`multipart/form-data`, field: `pdf`, `total_pages` opsional) |
@@ -293,7 +297,9 @@ Shortcut berikut aktif saat **halaman pembaca terbuka** (tidak aktif ketika kurs
 | `Z` | Buka/tutup mode fokus (sembunyikan header & footer) |
 | `T` (tahan) | Tampilkan jam digital sementara saat mode fokus (`Z`) atau layar penuh (`F`); hilang saat dilepas |
 | `F` | Buka/tutup layar penuh (fullscreen) |
-| `Esc` | Tutup panel penanda / part → keluar dari mode fokus → kembali ke rak buku (berurutan) |
+| `Enter` | Kembali ke halaman utama (saat layar ucapan selamat setelah halaman terakhir tampil) |
+| `Backspace` | Ulangi membaca dari halaman 1 (saat layar ucapan selamat setelah halaman terakhir tampil) |
+| `Esc` | Tutup layar ucapan selamat → panel penanda / part → keluar dari mode fokus → kembali ke rak buku (berurutan) |
 
 Kontrol tambahan di pembaca:
 - Klik panah kiri/kanan atau sisi halaman (mode landscape) untuk pindah halaman.
