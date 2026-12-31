@@ -362,7 +362,20 @@ function getVisibleBooks() {
       (Number(b.bookmark_count) || 0) - (Number(a.bookmark_count) || 0) || compareTitle(a, b)
   };
 
-  return filtered.sort(comparators[state.sortBy] || comparators.recent);
+  const baseComparator = comparators[state.sortBy] || comparators.recent;
+  const comparator =
+    state.statusFilter === 'reading'
+      ? (a, b) => {
+          const pct = getBookPercent(b) - getBookPercent(a);
+          if (pct !== 0) return pct;
+          // Jika progress sama, buku yang terakhir dibaca tampil dulu.
+          const recent = timeOf(b.last_read_at) - timeOf(a.last_read_at);
+          if (recent !== 0) return recent;
+          return baseComparator(a, b);
+        }
+      : baseComparator;
+
+  return filtered.sort(comparator);
 }
 
 function getAvailableLetters() {
