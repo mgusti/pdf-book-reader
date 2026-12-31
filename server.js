@@ -15,6 +15,7 @@ const { ZipStreamWriter } = require('./zip-stream');
 
 const app = express();
 let activeServer = null;
+const startedAt = Date.now();
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const HTTPS_ENABLED = String(process.env.HTTPS_ENABLED || '').toLowerCase() === 'true';
@@ -22,7 +23,21 @@ const HTTPS_PORT = Number(process.env.HTTPS_PORT || 443);
 const SSL_KEY_PATH = process.env.SSL_KEY_PATH ? path.resolve(process.env.SSL_KEY_PATH) : '';
 const SSL_CERT_PATH = process.env.SSL_CERT_PATH ? path.resolve(process.env.SSL_CERT_PATH) : '';
 const SSL_CA_PATH = process.env.SSL_CA_PATH ? path.resolve(process.env.SSL_CA_PATH) : '';
+const APP_DEBUG = String(process.env.APP_DEBUG || '').toLowerCase() === 'true';
 const storage = createStorage();
+
+const recentErrors = [];
+function recordError(err, context = {}) {
+  recentErrors.unshift({
+    time: new Date().toISOString(),
+    message: err?.message || String(err),
+    code: err?.code || null,
+    status: err?.status || null,
+    stack: err?.stack || null,
+    context
+  });
+  if (recentErrors.length > 50) recentErrors.length = 50;
+}
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
@@ -790,7 +805,7 @@ app.delete('/api/books/:id/bookmarks/:bookmarkId', async (req, res, next) => {
   }
 });
 
-app.use((err, _req, res, _next) => {
+app.use((err, req, res, _next) => {
   if (err instanceof multer.MulterError) {
     if (err.code === 'LIMIT_FILE_SIZE') {
       return res.status(400).json({ error: 'Ukuran file maksimal 150 MB.' });
@@ -800,8 +815,78 @@ app.use((err, _req, res, _next) => {
   if (err.status) {
     return res.status(err.status).json({ error: err.message });
   }
+  recordError(err, { method: req.method, path: req.originalUrl || req.url });
   console.error(err);
-  res.status(500).json({ error: err.message || 'Terjadi kesalahan pada server.' });
+  const payload = { error: err.message || 'Terjadi kesalahan pada server.' };
+  if (APP_DEBUG) {
+    payload.debug = { code: err.code || null, stack: err.stack || null };
+  }
+  res.status(500).json(payload);
+});
+
+// ================= DEBUG (HANYA SAAT APP_DEBUG=true) =================
+app.get('/api/debug', async (_req, res) => {
+  if (!APP_DEBUG) {
+    return res.status(404).json({ enabled: false });
+  }
+
+  const db = { ok: false };
+  try {
+    const t = Date.now();
+    const conn = await pool.getConnection();
+    try {
+      const [[ping]] = await conn.query('SELECT 1 AS ok');
+      const [[dbName]] = await conn.query('SELECT DATABASE() AS db');
+      const [[version]] = await conn.query('SELECT VERSION() AS version');
+      const [vars] = await conn.query(
+        "SHOW VARIABLES WHERE Variable_name IN ('wait_timeout','interactive_timeout','max_connections')"
+      );
+      const variables = {};
+      for (const row of vars) variables[row.Variable_name] = row.Value;
+      db.ok = ping?.ok === 1;
+      db.latencyMs = Date.now() - t;
+      db.database = dbName?.db || null;
+      db.version = version?.version || null;
+      db.variables = variables;
+    } finally {
+      conn.release();
+    }
+  } catch (err) {
+    db.error = { message: err.message, code: err.code || null };
+    recordError(err, { scope: 'debug-db-check' });
+  }
+
+  res.json({
+    enabled: true,
+    app: {
+      node: process.version,
+      pid: process.pid,
+      uptimeSec: Math.round(process.uptime()),
+      startedAt: new Date(startedAt).toISOString(),
+      now: new Date().toISOString()
+    },
+    server: {
+      host: HOST,
+      port: PORT,
+      httpsEnabled: HTTPS_ENABLED,
+      httpsPort: HTTPS_PORT,
+      listening: Boolean(activeServer?.listening)
+    },
+    storage: {
+      driver: storage.driver || (process.env.STORAGE_DRIVER || 'local'),
+      description: typeof storage.describe === 'function' ? storage.describe() : null
+    },
+    mysql: db,
+    config: {
+      DB_HOST: process.env.DB_HOST || '127.0.0.1',
+      DB_PORT: process.env.DB_PORT || '3306',
+      DB_NAME: process.env.DB_NAME || 'pdf_book_reader',
+      STORAGE_DRIVER: process.env.STORAGE_DRIVER || 'local',
+      UPLOAD_DIR: process.env.UPLOAD_DIR || '(default uploads/)',
+      WEBDAV_URL: process.env.WEBDAV_URL || '(tidak diset)'
+    },
+    recentErrors: recentErrors.slice(0, 10)
+  });
 });
 
 // ================= KONTROL SERVER (RESTART / SHUTDOWN) =================

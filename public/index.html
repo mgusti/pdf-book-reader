@@ -6,6 +6,7 @@
   <title>Pustaka PDF — Pembaca Buku Digital</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📖</text></svg>" />
   <link rel="stylesheet" href="/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11" defer></script>
 </head>
 <body class="theme-paper">
   <script>
@@ -15,6 +16,9 @@
       var cls = ['paper', 'sage', 'slate', 'plum', 'dark'].indexOf(t) !== -1 ? 'theme-' + t : 'theme-paper';
       document.documentElement.classList.add(cls);
       document.body.className = cls;
+      if (localStorage.getItem('pdf_reader_nav_collapsed') === '1') {
+        document.documentElement.classList.add('nav-collapsed');
+      }
     })();
   </script>
   <!-- LIBRARY VIEW -->
@@ -55,7 +59,33 @@
           <button id="restartServerBtn" class="btn btn-secondary btn-sm" type="button" title="Restart server untuk memuat ulang kode">↻ Restart</button>
           <button id="shutdownServerBtn" class="btn btn-danger btn-sm" type="button" title="Matikan server dan kosongkan port">⏻ Matikan</button>
         </div>
+        <button id="collapseNavBtn" class="btn btn-secondary btn-sm nav-collapse-btn" type="button" title="Ciutkan seluruh navbar" aria-label="Ciutkan seluruh navbar" aria-expanded="true">▲ Sembunyikan</button>
       </div>
+
+      <!-- Bar tipis saat navbar diciutkan -->
+      <div class="nav-collapsed-bar" aria-label="Navbar diciutkan">
+        <div class="nav-collapsed-info">
+          <span class="nav-collapsed-brand">📖 Pustaka PDF</span>
+          <span class="nav-collapsed-hint">Navbar disembunyikan</span>
+        </div>
+        <button id="expandNavBtn" class="btn btn-secondary btn-sm" type="button" title="Tampilkan kembali seluruh navbar" aria-label="Tampilkan navbar" aria-expanded="false">▼ Tampilkan Navbar</button>
+      </div>
+
+      <!-- Dev Debug Bar (muncul hanya saat APP_DEBUG=true) -->
+      <div id="devDebugBar" class="dev-debug-bar hidden" aria-label="Debug info">
+        <div class="dev-debug-left">
+          <span class="dev-debug-badge">DEV DEBUG</span>
+          <span id="debugPort" class="debug-pill">Port: -</span>
+          <span id="debugMysql" class="debug-pill">MySQL: cek...</span>
+          <span id="debugStorage" class="debug-pill">Storage: -</span>
+          <span id="debugErrors" class="debug-pill">Error: 0</span>
+        </div>
+        <div class="dev-debug-right">
+          <span id="debugUpdatedAt" class="debug-updated">-</span>
+          <button id="refreshDebugBtn" class="btn btn-secondary btn-sm" type="button" title="Refresh info debug">↻ Debug</button>
+        </div>
+      </div>
+      <div id="devDebugDetail" class="dev-debug-detail hidden"></div>
     </header>
 
     <main class="lib-main">

@@ -94,6 +94,16 @@ const el = {
   serverOfflineTitle: document.getElementById('serverOfflineTitle'),
   serverOfflineDesc: document.getElementById('serverOfflineDesc'),
   reconnectServerBtn: document.getElementById('reconnectServerBtn'),
+  devDebugBar: document.getElementById('devDebugBar'),
+  debugPort: document.getElementById('debugPort'),
+  debugMysql: document.getElementById('debugMysql'),
+  debugStorage: document.getElementById('debugStorage'),
+  debugErrors: document.getElementById('debugErrors'),
+  debugUpdatedAt: document.getElementById('debugUpdatedAt'),
+  refreshDebugBtn: document.getElementById('refreshDebugBtn'),
+  devDebugDetail: document.getElementById('devDebugDetail'),
+  collapseNavBtn: document.getElementById('collapseNavBtn'),
+  expandNavBtn: document.getElementById('expandNavBtn'),
   emptyUploadBtn: document.getElementById('emptyUploadBtn'),
   dropZone: document.getElementById('dropZone'),
   fileInput: document.getElementById('fileInput'),
@@ -1656,6 +1666,13 @@ function showCompletionScreen() {
   state.showingCompletion = true;
   const title = state.currentBook?.title || 'buku ini';
   el.completionSubtitle.textContent = `Anda telah menyelesaikan "${title}" (${state.totalPages} halaman).`;
+
+  // Paksa keluar fullscreen saat popup selesai muncul untuk mencegah bug state/render
+  // saat kembali ke halaman utama dari mode fullscreen.
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+
   el.bookCompletionBanner.classList.remove('hidden');
   el.nextPageBtn.disabled = true;
 }
@@ -1999,6 +2016,101 @@ async function deleteBookmark(bookmarkId) {
   }
 }
 
+// ================= NAVBAR COLLAPSE =================
+function setNavCollapsed(collapsed) {
+  const isCollapsed = Boolean(collapsed);
+  document.documentElement.classList.toggle('nav-collapsed', isCollapsed);
+  try {
+    localStorage.setItem('pdf_reader_nav_collapsed', isCollapsed ? '1' : '0');
+  } catch (_) {
+    // Abaikan jika localStorage tidak tersedia.
+  }
+  if (el.collapseNavBtn) el.collapseNavBtn.setAttribute('aria-expanded', String(!isCollapsed));
+  if (el.expandNavBtn) el.expandNavBtn.setAttribute('aria-expanded', String(!isCollapsed));
+}
+
+// ================= DEBUG (DEV BAR) =================
+async function refreshDebugInfo() {
+  if (!el.devDebugBar) return;
+  try {
+    const res = await fetch('/api/debug', { cache: 'no-store' });
+    if (res.status === 404) {
+      el.devDebugBar.classList.add('hidden');
+      el.devDebugDetail.classList.add('hidden');
+      return;
+    }
+    const data = await res.json();
+    if (!data.enabled) {
+      el.devDebugBar.classList.add('hidden');
+      return;
+    }
+
+    el.devDebugBar.classList.remove('hidden');
+    const port = data.server?.httpsEnabled ? data.server.httpsPort : data.server?.port;
+    el.debugPort.textContent = `Port: ${data.server?.host || '-'}:${port ?? '-'}`;
+    el.debugPort.className = `debug-pill ${data.server?.listening ? 'ok' : 'bad'}`;
+
+    if (data.mysql?.ok) {
+      el.debugMysql.textContent = `MySQL: OK (${data.mysql.latencyMs}ms)`;
+      el.debugMysql.className = 'debug-pill ok';
+      el.debugMysql.title = `${data.mysql.database || ''} ${data.mysql.version || ''}`.trim();
+    } else {
+      el.debugMysql.textContent = `MySQL: ERROR`;
+      el.debugMysql.className = 'debug-pill bad';
+      el.debugMysql.title = data.mysql?.error?.message || 'Tidak terhubung';
+    }
+
+    const st = data.storage || {};
+    el.debugStorage.textContent = `Storage: ${st.driver || '-'}`;
+    el.debugStorage.className = 'debug-pill';
+    el.debugStorage.title = st.description || '';
+
+    const errCount = (data.recentErrors || []).length;
+    el.debugErrors.textContent = `Error: ${errCount}`;
+    el.debugErrors.className = `debug-pill ${errCount > 0 ? 'warn' : 'ok'}`;
+    el.debugErrors.title = errCount > 0
+      ? (data.recentErrors[0]?.message || 'Ada error')
+      : 'Tidak ada error tercatat';
+
+    const t = new Date();
+    el.debugUpdatedAt.textContent = `update ${t.toLocaleTimeString('id-ID')}`;
+
+    const lastErr = (data.recentErrors && data.recentErrors[0])
+      ? `Last error: ${data.recentErrors[0].time} — ${data.recentErrors[0].message}`
+      : 'Last error: -';
+    el.devDebugDetail.textContent = `${lastErr} | DB: ${data.config?.DB_HOST}:${data.config?.DB_PORT}/${data.config?.DB_NAME} | PID ${data.app?.pid} | uptime ${data.app?.uptimeSec}s`;
+    el.devDebugDetail.classList.remove('hidden');
+  } catch {
+    // Saat server mati/restart, biarkan saja.
+  }
+}
+
+function swalConfirm({ title, text, confirmText = 'Ya', cancelText = 'Batal', icon = 'warning', confirmColor = '#d33' }) {
+  if (window.Swal && typeof window.Swal.fire === 'function') {
+    return window.Swal.fire({
+      title,
+      text,
+      icon,
+      showCancelButton: true,
+      confirmButtonText: confirmText,
+      cancelButtonText: cancelText,
+      confirmButtonColor: confirmColor,
+      reverseButtons: true,
+      background: getComputedStyle(document.body).getPropertyValue('--bg-surface').trim() || undefined,
+      color: getComputedStyle(document.body).getPropertyValue('--text-primary').trim() || undefined
+    }).then((r) => r.isConfirmed);
+  }
+  return Promise.resolve(window.confirm(`${title}\n\n${text || ''}`));
+}
+
+function swalInfo({ title, text, icon = 'info' }) {
+  if (window.Swal && typeof window.Swal.fire === 'function') {
+    return window.Swal.fire({ title, text, icon, confirmButtonText: 'OK' });
+  }
+  window.alert(`${title}\n\n${text || ''}`);
+  return Promise.resolve();
+}
+
 // ================= SERVER CONTROL =================
 function showServerOffline({ restarting = false } = {}) {
   el.serverOfflineTitle.textContent = restarting ? 'Server sedang di-restart...' : 'Server dimatikan';
@@ -2024,19 +2136,34 @@ async function waitForServer(timeoutMs = 20000) {
 }
 
 async function restartServer() {
-  if (!window.confirm('Restart server? Port akan dikosongkan lalu server dijalankan ulang, dan halaman dimuat ulang setelahnya.')) {
-    return;
-  }
+  const ok = await swalConfirm({
+    title: 'Restart server?',
+    text: 'Port akan dikosongkan lalu server dijalankan ulang. Halaman akan dimuat ulang setelah server siap.',
+    confirmText: 'Ya, restart',
+    icon: 'question',
+    confirmColor: '#3085d6'
+  });
+  if (!ok) return;
 
   setUploadButtonsDisabled(true);
-  setActionLoading('Me-restart server...', 'Menutup koneksi lalu menjalankan ulang server');
+  if (window.Swal?.fire) {
+    window.Swal.fire({
+      title: 'Me-restart server...',
+      text: 'Menutup koneksi lalu menjalankan ulang server',
+      allowOutsideClick: false,
+      allowEscapeKey: false,
+      didOpen: () => window.Swal.showLoading()
+    });
+  } else {
+    setActionLoading('Me-restart server...', 'Menutup koneksi lalu menjalankan ulang server');
+  }
+
   try {
     await fetch('/api/server/restart', { method: 'POST' });
   } catch (_) {
     // Wajar bila koneksi terputus saat server menutup port.
   }
 
-  setActionLoading(null);
   showServerOffline({ restarting: true });
   const online = await waitForServer(25000);
   if (online) {
@@ -2044,19 +2171,38 @@ async function restartServer() {
     return;
   }
 
+  if (window.Swal?.close) window.Swal.close();
+  setActionLoading(null);
   setUploadButtonsDisabled(false);
   el.serverOfflineTitle.textContent = 'Server belum merespon';
   el.serverOfflineDesc.textContent = 'Restart otomatis mungkin gagal. Jalankan npm start secara manual lalu klik tombol sambungkan ulang.';
   el.reconnectServerBtn.classList.remove('hidden');
+  await swalInfo({ title: 'Server belum merespon', text: 'Jalankan npm start secara manual lalu klik Sambungkan Ulang.', icon: 'error' });
 }
 
 async function shutdownServer() {
-  if (!window.confirm('Matikan server dan kosongkan port? Aplikasi tidak bisa diakses sampai server dinyalakan kembali.')) {
-    return;
-  }
+  const ok = await swalConfirm({
+    title: 'Matikan server?',
+    text: 'Server akan berhenti dan port dikosongkan. Aplikasi tidak bisa diakses sampai server dinyalakan kembali.',
+    confirmText: 'Ya, matikan',
+    icon: 'warning',
+    confirmColor: '#d33'
+  });
+  if (!ok) return;
 
   setUploadButtonsDisabled(true);
-  setActionLoading('Mematikan server...', 'Melepaskan port');
+  if (window.Swal?.fire) {
+    window.Swal.fire({
+      title: 'Mematikan server...',
+      text: 'Melepaskan port',
+      allowOutsideClick: false,
+      allowEscapeKey: false,
+      didOpen: () => window.Swal.showLoading()
+    });
+  } else {
+    setActionLoading('Mematikan server...', 'Melepaskan port');
+  }
+
   try {
     const res = await fetch('/api/server/shutdown', { method: 'POST' });
     if (!res.ok) {
@@ -2065,16 +2211,19 @@ async function shutdownServer() {
     }
   } catch (err) {
     if (!(err instanceof TypeError)) {
+      if (window.Swal?.close) window.Swal.close();
       setActionLoading(null);
       setUploadButtonsDisabled(false);
-      showToast(err.message, true);
+      await swalInfo({ title: 'Gagal mematikan server', text: err.message, icon: 'error' });
       return;
     }
     // TypeError berarti koneksi putus karena server sudah menutup port.
   }
 
+  if (window.Swal?.close) window.Swal.close();
   setActionLoading(null);
   showServerOffline({ restarting: false });
+  await swalInfo({ title: 'Server dimatikan', text: 'Port sudah dikosongkan. Jalankan npm start untuk menyalakan lagi.', icon: 'success' });
 }
 
 // ================= EVENT LISTENERS =================
@@ -2090,6 +2239,16 @@ function bindEvents() {
     if (await waitForServer(3000)) window.location.reload();
     else showToast('Server belum menyala. Jalankan npm start terlebih dahulu.', true);
   });
+  if (el.refreshDebugBtn) {
+    el.refreshDebugBtn.addEventListener('click', refreshDebugInfo);
+  }
+  if (el.collapseNavBtn) {
+    el.collapseNavBtn.addEventListener('click', () => setNavCollapsed(true));
+  }
+  if (el.expandNavBtn) {
+    el.expandNavBtn.addEventListener('click', () => setNavCollapsed(false));
+  }
+  setNavCollapsed(document.documentElement.classList.contains('nav-collapsed'));
 
   el.searchInput.addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
@@ -2148,6 +2307,9 @@ function bindEvents() {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if ((e.key === '/' && !e.ctrlKey && !e.metaKey) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
       e.preventDefault();
+      if (document.documentElement.classList.contains('nav-collapsed')) {
+        setNavCollapsed(false);
+      }
       el.searchInput.focus();
       el.searchInput.select();
     }
@@ -2483,4 +2645,6 @@ function bindEvents() {
 }
 
 bindEvents();
+refreshDebugInfo();
+setInterval(refreshDebugInfo, 15000);
 loadBooks();

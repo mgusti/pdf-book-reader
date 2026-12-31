@@ -100,6 +100,9 @@ Lalu edit `.env` (contoh default: WebDAV ke NAS Synology):
 ```env
 PORT=3000
 
+# Debug (khusus pengembangan lokal). false = sembunyikan /debug
+APP_DEBUG=true
+
 # Storage: webdav | local | s3
 STORAGE_DRIVER=webdav
 WEBDAV_URL=https://nas.domain-anda.com:5006/web/pdf-uploads
@@ -314,6 +317,7 @@ Kontrol tambahan di pembaca:
 - Jangan commit file `.env` karena berisi kredensial database & WebDAV.
 - Aplikasi ini belum memakai autentikasi user (cocok untuk pemakaian lokal/internal).
 - Mode default sekarang `webdav` (langsung ke NAS via HTTPS). Mode `local` lewat drive `Z:` tersedia sebagai opsi yang dikomentari di `.env.example`.
+- **Debug mode (pengembangan lokal):** set `APP_DEBUG=true` di `.env` untuk menampilkan bar debug di navbar halaman utama (status port, MySQL, storage, error terakhir). Set `APP_DEBUG=false` untuk menyembunyikannya.
 
 ## 🧪 Troubleshooting
 
