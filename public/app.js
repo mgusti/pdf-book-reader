@@ -311,6 +311,7 @@ async function loadBooks() {
 }
 
 function getBookPercent(book) {
+  if (!book.last_read_at) return 0;
   const total = Number(book.total_pages) || 0;
   const last = Number(book.last_page) || 1;
   return total > 0 ? Math.min(100, Math.round((last / total) * 100)) : 0;
@@ -743,8 +744,11 @@ function createBookCard(book) {
           <div class="progress-fill" style="width: ${pct}%"></div>
         </div>
         <div class="progress-text">
-          <span>${total > 0 ? `Hal. ${last} / ${total}` : hasPdf ? `Hal. ${last}` : 'Menunggu PDF'}</span>
-          <span>${pct}%</span>
+          <span>${total > 0 ? (hasRead ? `Hal. ${last} / ${total}` : `0 / ${total}`) : hasPdf ? (hasRead ? `Hal. ${last}` : 'Belum dibaca') : 'Menunggu PDF'}</span>
+          <span class="progress-pct-group">
+            <span>${pct}%</span>
+            ${hasPdf && hasRead ? `<button type="button" class="btn-reset-mini" data-reset-progress="${book.id}" title="Reset progres baca ke 0%">↺ 0%</button>` : ''}
+          </span>
         </div>
         <div class="book-meta">${formatRelativeDate(book.last_read_at)}</div>
       </div>
@@ -797,6 +801,14 @@ function createBookCard(book) {
     });
   }
 
+  const resetBtn = card.querySelector(`[data-reset-progress="${book.id}"]`);
+  if (resetBtn) {
+    resetBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      resetBookProgress(book, resetBtn);
+    });
+  }
+
   card.querySelector(`[data-rename="${book.id}"]`).addEventListener('click', (e) => {
     e.stopPropagation();
     openRenameModal(book);
@@ -808,6 +820,27 @@ function createBookCard(book) {
   });
 
   return card;
+}
+
+async function resetBookProgress(book, btn) {
+  if (!book) return;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(`/api/books/${book.id}/reset-progress`, {
+      method: 'POST'
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal mereset progres buku.');
+    const idx = state.books.findIndex((b) => b.id === book.id);
+    if (idx !== -1 && data.book) {
+      state.books[idx] = data.book;
+    }
+    renderBookshelf();
+    showToast(`Progres "${book.title}" direset ke 0%.`);
+  } catch (err) {
+    showToast(err.message, true);
+    if (btn) btn.disabled = false;
+  }
 }
 
 function escapeHtml(str) {

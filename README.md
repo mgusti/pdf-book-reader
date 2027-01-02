@@ -33,7 +33,7 @@ Aplikasi web sederhana untuk membaca file PDF dengan pengalaman seperti membuka 
 - **Layar ucapan selamat setelah halaman terakhir**: saat sudah di halaman terakhir lalu menekan `→` / `Spasi` / tombol berikutnya, tampil layar ucapan selamat (tidak menutupi halaman terakhir saat masih dibaca) dengan pintasan **`Enter`** untuk kembali ke halaman utama, **`Backspace`** untuk mengulang dari halaman 1, serta **`←`** / **`Esc`** untuk kembali melihat halaman terakhir.
 - **Download semua buku (`⬇ Download Semua`)**: mengunduh seluruh koleksi dalam satu file ZIP (`pustaka-pdf-semua-buku.zip`) secara *streaming*; nama file mengikuti format `<Judul Buku> - <Link Video>` (jika ada tautan video, atau `- Part 1`, `- Part 2` untuk multi-part), dan untuk buku tanpa PDF dibuatkan file `.txt` berisi tautan video saja.
 - **Zoom fleksibel**: fit layar, fit lebar, atau zoom manual.
-- **Penanda baca otomatis**: halaman terakhir tersimpan dan dibuka kembali saat buku dipilih. Bila progres sudah **100%**, tombol berubah menjadi **↺ Ulangi Baca** (gaya outline berbeda) dan membuka buku dari halaman 1.
+- **Penanda baca otomatis**: halaman terakhir tersimpan dan dibuka kembali saat buku dipilih. Bila progres sudah **100%**, tombol berubah menjadi **↺ Ulangi Baca** (gaya outline berbeda) dan membuka buku dari halaman 1. Tersedia juga tombol **↺ 0%** pada kartu buku yang sudah/sedang dibaca untuk mereset progres baca kembali ke **0% (Belum dibaca)**.
 - **Bookmark halaman** dengan label opsional.
 - **5 tema warna dari keluarga berbeda**: Kertas Hangat (`paper`), Hijau Daun (`sage`), Biru Batu (`slate`), Ungu Lembut (`plum`), dan Mode Malam (`dark`). Pemilih tersedia di rak buku maupun toolbar pembaca; pilihan tersimpan di browser (diterapkan sebelum halaman dirender agar tidak berkedip). Seluruh permukaan UI mengikuti tema secara konsisten hingga bagian bawah halaman saat di-scroll, sementara **thumbnail sampul dan isi halaman buku saat dibaca tetap menampilkan warna asli PDF** (tidak terpengaruh filter tema). Permukaan diredam (tidak putih menyilaukan) dengan kontras teks memenuhi WCAG AA; tema `sepia` lama digabung ke `paper`.
 - **Kontrol server dari UI**: tombol **↻ Restart** (mematikan listener, mengosongkan port, lalu menjalankan ulang `server.js` otomatis dan memuat ulang halaman) dan **⏻ Matikan** (menutup server & membebaskan port; tersedia layar "Coba sambungkan ulang" saat server dinyalakan lagi). Ditujukan untuk pemakaian lokal — jika diekspos ke internet, batasi atau hapus endpoint `/api/server/*`.
@@ -267,6 +267,7 @@ Jika suatu saat butuh object storage (MinIO di mesin lain, Cloudflare R2, Backbl
 | `PUT` | `/api/books/:id/parts/order` | Ubah urutan part (`{ part_ids: [...] }`), bookmark ikut dipetakan ulang |
 | `DELETE` | `/api/books/:id/parts/:partId` | Hapus satu part + file PDF-nya |
 | `PATCH` | `/api/books/:id/progress` | Simpan progres baca & preferensi tampilan |
+| `POST` | `/api/books/:id/reset-progress` | Reset progres baca buku kembali ke 0% (`last_page = 1`, `last_read_at = NULL`) |
 | `PATCH` | `/api/books/:id/title` | Ubah judul buku |
 | `PATCH` | `/api/books/:id/video` | Simpan/hapus tautan video opsional (`video_url`) |
 | `PATCH` | `/api/books/:id/video/studied` | Tandai tautan video sudah/belum dipelajari (`studied`) |

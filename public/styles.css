@@ -1190,6 +1190,33 @@ html.nav-collapsed .lib-header > .nav-collapsed-bar {
   color: var(--text-secondary);
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.progress-pct-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.btn-reset-mini {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  transition: all 0.15s ease;
+}
+
+.btn-reset-mini:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
 }
 
 /* Video link (opsional per buku) */
@@ -1297,27 +1324,41 @@ body.theme-dark .video-status.studied {
 
 .book-card-actions {
   display: flex;
-  gap: 8px;
+  align-items: stretch;
+  gap: 4px;
   margin-top: auto;
   padding-top: 4px;
 }
 
 .book-card-actions .btn-read {
-  flex: 1;
-  padding: 8px 12px;
-  font-size: 13px;
+  flex: 1 1 0;
+  min-width: 0;
+  display: block;
+  text-align: center;
+  padding: 7px 6px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .btn-delete-icon,
 .btn-rename-icon,
 .btn-part-icon {
-  padding: 8px 10px;
-  border-radius: 9px;
+  flex-shrink: 0;
+  padding: 6px;
+  min-width: 28px;
+  border-radius: 8px;
   border: 1px solid var(--border-color);
   background: var(--bg-elevated);
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: 14px;
+  font-size: 12px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   transition: all 0.15s ease;
 }
 

@@ -414,6 +414,40 @@ app.post('/api/books/upload', upload.single('pdf'), async (req, res, next) => {
   }
 });
 
+// Reset reading progress back to 0% (unread state)
+app.post('/api/books/:id/reset-progress', async (req, res, next) => {
+  try {
+    const bookId = Number(req.params.id);
+    const [[existing]] = await pool.query('SELECT id FROM books WHERE id = ?', [bookId]);
+    if (!existing) {
+      return res.status(404).json({ error: 'Buku tidak ditemukan.' });
+    }
+
+    await pool.query(
+      `UPDATE books
+       SET last_page = 1,
+           last_read_at = NULL
+       WHERE id = ?`,
+      [bookId]
+    );
+
+    const [[updated]] = await pool.query(
+      `SELECT b.*,
+        COUNT(DISTINCT bm.id) AS bookmark_count,
+        (SELECT COUNT(*) FROM book_parts p WHERE p.book_id = b.id) AS part_count
+       FROM books b
+       LEFT JOIN bookmarks bm ON bm.book_id = b.id
+       WHERE b.id = ?
+       GROUP BY b.id`,
+      [bookId]
+    );
+
+    res.json({ book: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Update reading progress & viewer preferences
 app.patch('/api/books/:id/progress', async (req, res, next) => {
   try {
