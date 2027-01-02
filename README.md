@@ -298,6 +298,8 @@ Shortcut berikut aktif saat **halaman pembaca terbuka** (tidak aktif ketika kurs
 | `+` / `=` | Perbesar zoom |
 | `-` | Perkecil zoom |
 | `B` | Tambah / lepas penanda (bookmark) halaman saat ini |
+| `P` | Ganti ke mode baca **Portrait** (1 halaman) |
+| `L` | Ganti ke mode baca **Landscape** (2 halaman) |
 | `Z` | Buka/tutup mode fokus (sembunyikan header & footer) |
 | `T` (tahan) | Tampilkan jam digital sementara saat mode fokus (`Z`) atau layar penuh (`F`); hilang saat dilepas |
 | `F` | Buka/tutup layar penuh (fullscreen) |

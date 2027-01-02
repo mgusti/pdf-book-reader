@@ -2584,6 +2584,12 @@ function bindEvents() {
       adjustZoom(-0.15);
     } else if (e.key.toLowerCase() === 'f') {
       el.fullscreenBtn.click();
+    } else if (e.key.toLowerCase() === 'p' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      setViewMode('portrait');
+    } else if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      setViewMode('landscape');
     } else if (e.key.toLowerCase() === 'z') {
       e.preventDefault();
       setFocusMode(!state.isFocusMode);
