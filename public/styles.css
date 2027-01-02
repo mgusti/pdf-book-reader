@@ -1573,19 +1573,19 @@ body.theme-dark .video-status.studied {
 }
 
 .focus-clock-overlay {
-  position: absolute;
-  top: 18px;
+  position: fixed;
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
-  z-index: 35;
-  padding: 8px 18px;
+  transform: translate(-50%, -50%);
+  z-index: 60;
+  padding: 12px 26px;
   border-radius: 999px;
   background: var(--badge-bg);
   color: var(--on-toast);
   font-variant-numeric: tabular-nums;
-  font-size: 20px;
+  font-size: 28px;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   box-shadow: var(--shadow-md);
   pointer-events: none;
   user-select: none;
